@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Avery Chen - Senior Software Engineer</title>
+  <script src="./data.js"></script>
+  <style>
+    /* EU-1: a graph-paper sheet behind the whole page, sans-serif body paired
+       with a monospace accent for every section caption and skill label -- a
+       small filled square beside each caption, a hairline rule under it, and
+       the same square as the bullet marker in every list. Company, title and
+       location sit on one line; dates sit hard right against the row's own
+       edge.
+
+       The holes the builder fills are the same every style shares: the name,
+       the headline under it, the one contact line, #summary, #skills, the
+       first job block -- copied once per role -- the first education item,
+       copied once per school, and the first certification item, copied once
+       per certification. Only the presentation differs, so the styles are
+       interchangeable.
+
+       Keep tag names out of the comments below - the builder scans this file
+       with a regex, and a tag written in a comment is a tag as far as it can
+       tell. */
+    :root {
+      --ink: #12181f;
+      --body: #27303b;
+      --muted: #67707a;
+      --accent: #0d8a84;
+      --rule: #d9dee4;
+      --grid-line: rgba(15, 23, 42, 0.055);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0 auto;
+      padding: 46px 54px 56px;
+      max-width: 8.5in;
+      font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 12.8px;
+      line-height: 1.55;
+      color: var(--body);
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+      background-size: 26px 26px;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    /* ---------- Header ---------- */
+    h1.name {
+      margin: 0;
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      color: var(--ink);
+    }
+
+    .title {
+      margin: 7px 0 0;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .contact {
+      margin: 10px 0 0;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--accent);
+    }
+
+    .contact .sep {
+      margin: 0 7px;
+      color: #a7afb8;
+      font-weight: 400;
+    }
+
+    /* ---------- Sections ----------
+     Every caption is a small filled square plus a mono, letter-spaced label,
+     with a hairline rule on the line under it. */
+    h2.section {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 24px 0 0;
+      font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    h2.section::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      flex: none;
+      background: var(--accent);
+    }
+
+    .section-rule {
+      height: 1px;
+      background: var(--rule);
+      margin: 7px 0 13px;
+    }
+
+    .summary {
+      margin: 0;
+      text-align: justify;
+    }
+
+    /* ---------- Skills ----------
+     The builder writes one paragraph per line: the text before the first ":"
+     in a span of class "label", the colon in a span of its own, then the
+     value. The colon is hidden here -- the fixed-width label column is what
+     lines values up -- and the label and its value sit side by side instead
+     of stacking. */
+    .skills {
+      margin: 0;
+    }
+
+    .skills p {
+      display: flex;
+      align-items: baseline;
+      gap: 20px;
+      margin: 0 0 9px;
+    }
+
+    .skills p:last-child {
+      margin-bottom: 0;
+    }
+
+    .skills .label {
+      flex: 0 0 168px;
+      font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+
+    .skills .colon {
+      display: none;
+    }
+
+    /* ---------- Experience ---------- */
+    .job {
+      margin-top: 17px;
+    }
+
+    .job:first-of-type {
+      margin-top: 0;
+    }
+
+    .job-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 14px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    .job-line {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+
+    .company {
+      font-weight: 700;
+    }
+
+    .role {
+      font-weight: 400;
+    }
+
+    .job-line .pipe,
+    .job-line .sep {
+      margin: 0 7px;
+      color: #a7afb8;
+      font-weight: 400;
+    }
+
+    .dates {
+      margin: 0;
+      font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 11.5px;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+
+    ul {
+      margin: 9px 0 0;
+      padding-left: 0;
+      list-style: none;
+    }
+
+    ul li {
+      position: relative;
+      padding-left: 16px;
+      margin-bottom: 6px;
+      text-align: justify;
+    }
+
+    ul li:last-child {
+      margin-bottom: 0;
+    }
+
+    ul li::before {
+      content: "";
+      position: absolute;
+      left: 1px;
+      top: 7px;
+      width: 6px;
+      height: 6px;
+      background: var(--accent);
+    }
+
+    /* ---------- Education ---------- */
+    .edu-item {
+      margin-top: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .edu-item:first-of-type {
+      margin-top: 0;
+    }
+
+    .edu-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 14px;
+    }
+
+    .edu-head .school {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .edu-head .year {
+      font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 11.5px;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+
+    .degree {
+      margin: 3px 0 0;
+      color: var(--muted);
+    }
+
+    /* ---------- Certifications ---------- */
+    .cert-item {
+      margin-top: 5px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .cert-item:first-of-type {
+      margin-top: 0;
+    }
+
+    .cert-item::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 10px;
+      background: var(--accent);
+    }
+
+    .cert-name {
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    @media print {
+      body {
+        padding: 0;
+        font-size: 10.5pt;
+      }
+
+      .job-head,
+      .edu-item,
+      .cert-item {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+
+      ul li {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+
+      h2.section {
+        page-break-after: avoid;
+        break-after: avoid;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1 class="name">Avery Chen</h1>
+  <p class="title">Senior Software Engineer (Python / TypeScript) | Distributed Systems, Code Review</p>
+  <p class="contact">
+    Austin, TX<span class="sep">/</span>+1 (512) 555-0148<span class="sep">/</span>avery.chen@example.com<span
+      class="sep">/</span><a href="https://linkedin.com/in/avery-chen">linkedin.com/in/avery-chen</a>
+  </p>
+
+  <h2 class="section">Summary</h2>
+  <div class="section-rule"></div>
+  <p class="summary" id="summary"></p>
+
+  <h2 class="section">Core Skills</h2>
+  <div class="section-rule"></div>
+  <div class="skills" id="skills"></div>
+
+  <h2 class="section">Experience</h2>
+  <div class="section-rule"></div>
+
+  <div class="job">
+    <div class="job-head">
+      <p class="job-line"><span class="company">Northbeam Systems</span><span class="pipe">|</span><span
+          class="role">Senior Software Engineer</span><span class="sep">|</span><span
+          class="location">Austin, TX</span></p>
+      <p class="dates">Mar 2022 - Present</p>
+    </div>
+    <ul data-exp="0"></ul>
+  </div>
+
+  <div class="job">
+    <div class="job-head">
+      <p class="job-line"><span class="company">Parallax Robotics</span><span class="pipe">|</span><span
+          class="role">Software Engineer</span><span class="sep">|</span><span
+          class="location">Santa Clara, CA</span></p>
+      <p class="dates">Feb 2018 - Feb 2022</p>
+    </div>
+    <ul data-exp="1"></ul>
+  </div>
+
+  <div class="job">
+    <div class="job-head">
+      <p class="job-line"><span class="company">Ferrotype Labs</span><span class="pipe">|</span><span
+          class="role">Software Engineer</span><span class="sep">|</span><span
+          class="location">Mountain View, CA</span></p>
+      <p class="dates">Mar 2017 - Jan 2018</p>
+    </div>
+    <ul data-exp="2"></ul>
+  </div>
+
+  <h2 class="section">Education</h2>
+  <div class="section-rule"></div>
+  <!-- The first edu item is the pattern: copied once per EDUCATION entry, with
+       its first degree line copied once per degree, as "Degree, Field". -->
+  <div class="edu">
+    <div class="edu-item">
+      <div class="edu-head">
+        <span class="school">University of Texas at Austin</span>
+        <span class="year">2013 - 2015</span>
+      </div>
+      <p class="degree">Master of Science, Computer Science</p>
+    </div>
+    <div class="edu-item">
+      <div class="edu-head">
+        <span class="school">Purdue University</span>
+        <span class="year">2009 - 2013</span>
+      </div>
+      <p class="degree">Bachelor of Science, Computer Engineering</p>
+    </div>
+  </div>
+
+  <!-- The first cert item is the pattern, copied once per CERTIFICATIONS
+       entry. The whole section is removed when there are none. -->
+  <div class="cert-section">
+    <h2 class="section">Certifications</h2>
+    <div class="section-rule"></div>
+    <div class="certs">
+      <p class="cert-item"><span class="cert-name">AWS Certified Solutions Architect - Associate</span></p>
+      <p class="cert-item"><span class="cert-name">Certified Kubernetes Administrator (CKA)</span></p>
+    </div>
+  </div>
+
+  <script type="module">
+    // Renders the page from the `resume` global that data.js declares, the
+    // same way the extension fills this template when it builds a resume. The
+    // extension strips both scripts before building.
+    if (typeof resume !== "undefined") render(resume);
+
+    function render(resume) {
+      const $ = (sel, root = document) => root.querySelector(sel);
+      const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+      const isLink = (s) => /^https?:\/\//i.test(s) || /^(www\.)?[\w-]+\.(com|io|dev|me)\//i.test(s);
+      const siteOf = (url) =>
+        /linkedin\.com/i.test(url) ? "LinkedIn" : /github\.com/i.test(url) ? "GitHub" : null;
+      const bareUrl = (url) => url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+
+      // Header: CONTACT is [name, title, location, phone, email, link, ...].
+      const [name, title, ...contact] = resume.CONTACT || [];
+      if (name) {
+        $("h1.name").textContent = name;
+        document.title = title ? `${name} - ${title}` : name;
+      }
+      if (title) $(".title").textContent = title;
+      if (contact.length) {
+        const line = $("p.contact");
+        line.replaceChildren();
+        contact.forEach((item, i) => {
+          if (i) {
+            const sep = document.createElement("span");
+            sep.className = "sep";
+            sep.textContent = "/";
+            line.append(sep);
+          }
+          if (isLink(item)) {
+            const a = document.createElement("a");
+            a.href = /^https?:\/\//i.test(item) ? item : `https://${item}`;
+            a.textContent = siteOf(item) || bareUrl(item);
+            line.append(a);
+          } else {
+            line.append(item);
+          }
+        });
+      }
+
+      $("#summary").textContent = resume.SUMMARY || "";
+
+      // Skills: text before the first ":" is the label, the colon its own span
+      // (hidden by the stylesheet -- the fixed-width label column does the
+      // lining-up instead).
+      const skills = $("#skills");
+      skills.replaceChildren();
+      for (const text of resume.SKILLS || []) {
+        const p = document.createElement("p");
+        const i = text.indexOf(":");
+        if (i === -1) {
+          p.textContent = text;
+        } else {
+          const label = document.createElement("span");
+          label.className = "label";
+          label.textContent = text.slice(0, i);
+          const colon = document.createElement("span");
+          colon.className = "colon";
+          colon.textContent = ":";
+          p.append(label, colon, " " + text.slice(i + 1).trim());
+        }
+        skills.appendChild(p);
+      }
+
+      // Experience: the first .job is the pattern, copied once per EXPERIENCE
+      // entry -- [company, title, location, dates, ...bullets].
+      const jobs = $$(".job");
+      (resume.EXPERIENCE || []).forEach(([company, role, location, dates, ...bullets], i) => {
+        const job = jobs[0].cloneNode(true);
+        $(".company", job).textContent = company || "";
+        $(".role", job).textContent = role || "";
+        $(".location", job).textContent = location || "";
+        $(".dates", job).textContent = dates || "";
+        const ul = $("ul[data-exp]", job);
+        ul.dataset.exp = i;
+        ul.replaceChildren();
+        for (const text of bullets) {
+          const li = document.createElement("li");
+          li.textContent = text;
+          ul.appendChild(li);
+        }
+        jobs[0].before(job);
+      });
+      jobs.forEach((j) => j.remove());
+
+      // Education: [school, [[degree, field], ...], year]. The first
+      // .degree line is copied once per degree.
+      const schools = $$(".edu-item");
+      if (resume.EDUCATION?.length) {
+        for (const [school, degrees, year] of resume.EDUCATION) {
+          const item = schools[0].cloneNode(true);
+          $(".school", item).textContent = school || "";
+          $(".year", item).textContent = year || "";
+          const lines = $$(".degree", item);
+          for (const d of degrees || []) {
+            const line = lines[0].cloneNode(true);
+            line.textContent = Array.isArray(d) ? d.filter(Boolean).join(", ") : d;
+            lines[0].before(line);
+          }
+          lines.forEach((l) => l.remove());
+          schools[0].before(item);
+        }
+        schools.forEach((s) => s.remove());
+      }
+
+      // Certifications: one per name; with none, the whole section goes.
+      const certs = $$(".cert-item");
+      if (resume.CERTIFICATIONS?.length) {
+        for (const cert of resume.CERTIFICATIONS) {
+          const item = certs[0].cloneNode(true);
+          ($(".cert-name", item) || item).textContent = cert;
+          certs[0].before(item);
+        }
+        certs.forEach((c) => c.remove());
+      } else {
+        $(".cert-section")?.remove();
+      }
+    }
+  </script>
+
+</body>
+
+</html>
