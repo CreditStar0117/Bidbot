@@ -42,16 +42,33 @@ function syncButtons() {
 // ---------------------------------------------------------------------------
 // Job board
 //
-// The picker under Auto/Manual says where Auto fetches jobs from. Jobright,
-// Dice and Glassdoor each have a content script; Monster can be picked but
-// has no fetcher yet, so Start stays off and the panel says why. The
-// choice is remembered in this panel's own storage.
+// The picker under Auto/Manual says where Auto fetches jobs from. Every board
+// but Monster has a content script; Monster can be picked but has no fetcher
+// yet, so Start stays off and the panel says why. The choice is remembered in
+// this panel's own storage.
 // ---------------------------------------------------------------------------
 
-const SOURCE_NAMES = { jobright: "Jobright", dice: "Dice", glassdoor: "Glassdoor", monster: "Monster" };
-const SUPPORTED_SOURCES = new Set(["jobright", "dice", "glassdoor"]);
+const SOURCE_NAMES = {
+  jobright: "Jobright",
+  dice: "Dice",
+  glassdoor: "Glassdoor",
+  builtin: "Built In",
+  jobgether: "Jobgether",
+  himalayas: "Himalayas",
+  greenhouse: "Greenhouse",
+  monster: "Monster"
+};
+const SUPPORTED_SOURCES = new Set(["jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse"]);
 // What the status line says while a run opens that board's page.
-const SOURCE_OPENING = { jobright: "Opening jobright.ai/jobs/recommend…", dice: "Opening the Dice job search…", glassdoor: "Opening the Glassdoor job search…" };
+const SOURCE_OPENING = {
+  jobright: "Opening jobright.ai/jobs/recommend…",
+  dice: "Opening the Dice job search…",
+  glassdoor: "Opening the Glassdoor job search…",
+  builtin: "Opening the Built In job search…",
+  jobgether: "Opening the Jobgether job search…",
+  himalayas: "Opening the Himalayas job search…",
+  greenhouse: "Reading the Greenhouse company boards…"
+};
 const SOURCE_KEY = "jobSource";
 
 let jobSource = "jobright";
@@ -62,10 +79,10 @@ try {
   // storage unavailable: Jobright, as before
 }
 
-// Dice and Glassdoor search by a typed keyword; Jobright's recommend feed is
-// personalized and has no search term to type. Remembered the same way the
+// The boards other than Jobright search by a typed keyword; its recommend feed
+// is personalized and has no search term to type. Remembered the same way the
 // board choice is.
-const SEARCHABLE_SOURCES = new Set(["dice", "glassdoor"]);
+const SEARCHABLE_SOURCES = new Set(["dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse"]);
 const SEARCH_TITLE_KEY = "searchTitle";
 
 let searchTitle = "";
@@ -492,7 +509,7 @@ function selectSource(source) {
   sourceNoteEl.hidden = supported;
   sourceNoteEl.textContent = supported
     ? ""
-    : `${SOURCE_NAMES[source]} is not connected yet — only Jobright, Dice and Glassdoor fetch jobs for now.`;
+    : `${SOURCE_NAMES[source]} is not connected yet — every other board fetches jobs.`;
   searchTitleEl.hidden = !SEARCHABLE_SOURCES.has(source);
   try {
     localStorage.setItem(SOURCE_KEY, source);

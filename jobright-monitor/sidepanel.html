@@ -56,18 +56,23 @@
       </div>
 
       <div id="auto-controls">
-        <!-- Which job board Auto fetches from. Only Jobright is wired up; the
-             others can be picked, and say so, but Start stays off for them. -->
+        <!-- Which job board Auto fetches from. Every board here but Monster is
+             wired up; Monster can be picked, and says so, but Start stays off. -->
         <select id="jobSource" class="source-select" aria-label="Job board">
           <option value="jobright">Jobright</option>
           <option value="dice">Dice</option>
           <option value="glassdoor">Glassdoor</option>
+          <option value="builtin">Built In</option>
+          <option value="jobgether">Jobgether</option>
+          <option value="himalayas">Himalayas</option>
+          <option value="greenhouse">Greenhouse</option>
           <option value="monster">Monster</option>
         </select>
         <p id="sourceNote" class="hint warn source-note" hidden></p>
 
-        <!-- Dice and Glassdoor search by a typed keyword; Jobright's feed is
-             personalized and takes no search term, so this stays hidden for it. -->
+        <!-- Every board but Jobright searches by a typed keyword; Jobright's
+             feed is personalized and takes no search term, so this stays
+             hidden for it. -->
         <input id="searchTitle" type="text" class="search-title" aria-label="Job title to search"
                placeholder="e.g. Java Engineer" autocomplete="off" spellcheck="false" hidden>
 

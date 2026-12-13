@@ -11,7 +11,7 @@ const RECOMMEND_PATTERNS = ORIGINS.map((o) => `${o}/jobs/recommend*`);
 // reads it — both scripts answer the same messages, so everything after the
 // feed tab is shared.
 //
-// Dice and Glassdoor both search by a keyword typed in the panel (Jobright's
+// Every board but Jobright searches by a keyword typed in the panel (Jobright's
 // recommend page has no search term at all — it is personalized, not typed).
 // A blank search falls back to the same "data engineer" the URL used to be
 // hardcoded to.
@@ -48,10 +48,46 @@ function glassdoorSearchUrl(title) {
   );
 }
 
-// Only Dice and Glassdoor take a typed search title; Jobright's url is fixed.
+// Himalayas lists remote jobs only. The page opened is its US list for the
+// title; content-himalayas.js reads the jobs from the search API (the typed
+// title goes along with START_STREAM), so the page only has to be on the site.
+function himalayasSearchUrl(title) {
+  const raw = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "data-engineer";
+  return `https://himalayas.app/jobs/countries/united-states/${slug}`;
+}
+
+// Built In's remote search, narrowed to jobs open in the United States.
+function builtinSearchUrl(title) {
+  const search = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+  const params = new URLSearchParams({ search, country: "USA", allLocations: "true" });
+  return `https://builtin.com/jobs/remote?${params.toString()}`;
+}
+
+// Jobgether lists remote jobs only; this narrows them to ones open from the
+// United States, with the same parameter its own pager links carry.
+function jobgetherSearchUrl(title) {
+  const keyword = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+  const params = new URLSearchParams({ keyword, location: "united-states" });
+  return `https://jobgether.com/search-offers?${params.toString()}`;
+}
+
+// Greenhouse has no public search page to open. MyGreenhouse, its site for
+// job seekers, is just somewhere for content-greenhouse.js to run (signed out
+// it is a sign-in page, and that is fine); the script reads the companies'
+// boards through the API, with the typed title from START_STREAM. Not a
+// job-boards.greenhouse.io board: those can redirect to the company's own
+// site — Greenhouse's own goes to greenhouse.com — where no script runs.
+const GREENHOUSE_HOME = "https://my.greenhouse.io/jobs";
+
+// Only the searchable boards with a search page take the title in the url;
+// Jobright's and Greenhouse's are fixed.
 function sourceUrl(sourceKey, searchTitle) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle);
+  if (sourceKey === "himalayas") return himalayasSearchUrl(searchTitle);
+  if (sourceKey === "builtin") return builtinSearchUrl(searchTitle);
+  if (sourceKey === "jobgether") return jobgetherSearchUrl(searchTitle);
   return null;
 }
 
@@ -63,6 +99,34 @@ const SOURCES = {
     url: glassdoorSearchUrl(),
     patterns: ["https://www.glassdoor.com/Job/*"],
     script: "content-glassdoor.js"
+  },
+  himalayas: {
+    name: "Himalayas",
+    url: himalayasSearchUrl(),
+    // The list pages only — job pages (/companies/…) are not feed tabs.
+    patterns: ["https://himalayas.app/jobs*"],
+    script: "content-himalayas.js"
+  },
+  builtin: {
+    name: "Built In",
+    url: builtinSearchUrl(),
+    // The search pages only — job pages are /job/…, not /jobs.
+    patterns: ["https://builtin.com/jobs*"],
+    script: "content-builtin.js"
+  },
+  jobgether: {
+    name: "Jobgether",
+    url: jobgetherSearchUrl(),
+    // The search pages only — offer pages are /offer/….
+    patterns: ["https://jobgether.com/search-offers*"],
+    script: "content-jobgether.js"
+  },
+  greenhouse: {
+    name: "Greenhouse",
+    url: GREENHOUSE_HOME,
+    // Signed out, /jobs lands on /users/sign_in; any MyGreenhouse tab will do.
+    patterns: ["https://my.greenhouse.io/*"],
+    script: "content-greenhouse.js"
   }
 };
 
@@ -395,7 +459,7 @@ async function openFeedTab(source = SOURCES.jobright) {
   const existing = tabs.find((t) => typeof t.id === "number");
 
   if (existing) {
-    // A Dice or Glassdoor tab on some other search is sent to the configured one.
+    // A searchable board's tab on some other search is sent to the configured one.
     const onTarget = source === SOURCES.jobright || existing.url === source.url;
     await chrome.tabs.update(existing.id, onTarget ? { active: true } : { active: true, url: source.url });
     await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
@@ -978,8 +1042,9 @@ async function drain() {
       broadcast({ type: "JOB_DETAIL", key: job.key, detail });
 
       // Politeness toward jobright.ai for having opened a page. Duplicates
-      // never reach this queue, so every job here did open one.
-      if (queue.length && !signal?.aborted) await sleep(DETAIL_GAP_MS);
+      // never reach this queue, so every job here did open one — except one
+      // whose description came with the list.
+      if (queue.length && !signal?.aborted && !detail.fromList) await sleep(DETAIL_GAP_MS);
     }
   } finally {
     release();
@@ -2165,8 +2230,31 @@ async function createDetailTab(url) {
   return chrome.tabs.create(base);
 }
 
+// What a detail page would have given, for a job whose list already carried
+// the description (Himalayas and Greenhouse: their APIs return the whole
+// posting).
+function prefetchedDetail(job) {
+  const { descriptionHtml, descriptionText } = job.prefetched;
+  return {
+    ok: true,
+    url: job.href,
+    ready: true,
+    isLinkedIn: false,
+    originHref: null,
+    originText: null,
+    descriptionHtml,
+    descriptionText,
+    descriptionFound: true,
+    staleDetailClass: false,
+    fromList: true
+  };
+}
+
 async function visitJob(job, signal) {
   if (signal?.aborted) throw new Error(STOPPED);
+
+  // Nothing to open: the description came with the list.
+  if (job.prefetched?.descriptionText) return prefetchedDetail(job);
 
   const tab = await createDetailTab(job.href);
 
@@ -2212,10 +2300,13 @@ async function handle(msg) {
       // happens.
       const sourceKey = msg.options?.source || "jobright";
       const baseSource = SOURCES[sourceKey];
-      if (!baseSource) return { ok: false, error: `${sourceKey} is not supported yet — only Jobright, Dice and Glassdoor` };
+      if (!baseSource) {
+        const names = Object.values(SOURCES).map((s) => s.name).join(", ");
+        return { ok: false, error: `${sourceKey} is not supported yet — only ${names}` };
+      }
 
-      // Only overridden for Dice/Glassdoor (sourceUrl returns null for
-      // Jobright), so `source === SOURCES.jobright` downstream in
+      // Only overridden for the boards with a search url (sourceUrl returns
+      // null for Jobright), so `source === SOURCES.jobright` downstream in
       // openFeedTab still holds and that tab is never force-navigated.
       const builtUrl = sourceUrl(sourceKey, msg.options?.searchTitle);
       const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;

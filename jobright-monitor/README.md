@@ -85,8 +85,9 @@ for exactly this case.
 ## Dice
 
 The **job board** select under Auto/Manual picks where Auto fetches from:
-Jobright (everything above) or Dice. Glassdoor and Monster are listed but have
-no fetcher yet, so Start stays off for them.
+Jobright (everything above), Dice, Glassdoor, Built In, Jobgether, Himalayas
+or Greenhouse. Monster is listed but has no fetcher yet, so Start stays off
+for it. Every board but Jobright searches by the title typed under the select.
 
 With Dice, Start opens a fixed search (`DICE_SEARCH_URL` in `background.js`:
 full-time, remote, United States, "data engineer") and `content-dice.js` reads
@@ -141,6 +142,81 @@ li[data-test="jobListing"]                             <- the card
   instead of results. In a normal signed-in browser this is rare. When it
   happens the page has no cards, so nothing is found. Pass the check in the
   tab and press Start again.
+
+## Built In
+
+Start opens Built In's remote search for the typed title, narrowed to the
+United States (`builtinSearchUrl` in `background.js`), and
+`content-builtin.js` reads it.
+
+```
+[data-id="job-card"]                  <- the card (id job-card-<job id>)
+  ├─ a[data-id="job-card-title"]      <- title = its text, link = its href (/job/<slug>/<id>)
+  └─ [data-id="company-title"]        <- company
+```
+
+- **Pages.** 25 jobs a page, server-rendered, so pages 2, 3, … are fetched
+  (`?page=N`) as on Dice.
+- **Job page.** The description is `#job-post-body-<job id>`, with the
+  `JobPosting` structured data standing in.
+
+## Jobgether
+
+Start opens Jobgether's search for the typed title, narrowed to jobs open
+from the United States (`jobgetherSearchUrl`); every Jobgether job is remote.
+`content-jobgether.js` reads it.
+
+```
+a[href^="/offer/"]                    <- title = its text, link = its href (/offer/<id>-<slug>)
+  closest .group                      <- the card
+    a[href*="company="]               <- company (fallback: the logo's alt)
+```
+
+- **Pages.** 50 jobs a page, server-rendered, at `/search-offers/N?…`;
+  signed out, Jobgether serves ten of them. In the browser Jobgether's own
+  script redraws the list with only 20 cards and no pager, so every page —
+  the one on screen too — is fetched and read as the server sent it, and the
+  pager is read from those.
+- **Title.** Jobgether's search matches loosely, so only cards whose title
+  matches the search are kept — the same rule as Greenhouse, below.
+- **Job page.** The `JobPosting` structured data first — the page also shows
+  similar offers, each with its own `[data-role="text"]`, so the markup is
+  only the fallback.
+
+## Himalayas
+
+Himalayas publishes a free search API whose results carry the whole
+description. Start opens a Himalayas page and `content-himalayas.js` pages
+through `/jobs/api/search?q=<title>&country=US` from inside it, 20 jobs a
+request, in the API's relevance order (`sort=recent` mixes in every new job
+that holds any one of the words). The API still matches loosely, so only jobs
+whose title holds the search words in order are kept — the same rule as
+Greenhouse, below. Each job arrives with its description, so the visit queue
+does not open a page for it — it goes straight to the resume. If the API does
+not answer, the job links on the page stand in.
+
+## Greenhouse
+
+Greenhouse is one job board per company, with no public search across them.
+`content-greenhouse.js` reads the companies listed in `BOARDS` at the top of
+that file through Greenhouse's public Job Board API, keeps the jobs whose
+title matches the search and whose location is remote and not tied to
+somewhere outside the US, and streams them newest first. A title matches when
+it holds the search words in order, each a whole word, with at most one other
+word between two of them, the last allowed to run on: "data engineer" takes
+"Data Engineering Lead" and "Data/ML Engineer" but not "Data Center Electrical
+Engineer"; "java engineer" takes "Java Software Engineer" but not "JavaScript
+Engineer". Each one
+carries its description, as on Himalayas, and is saved with the company's own
+posting URL — the page where the application is made.
+
+- **More companies.** Add the board token — the `<token>` in a careers page
+  at `job-boards.greenhouse.io/<token>` — to `BOARDS` and reload the extension.
+- **The tab.** Start opens MyGreenhouse (`my.greenhouse.io/jobs`) only so the
+  script has a page to run on; nothing is read from it, and signed out it is
+  just the sign-in page. A company's `job-boards.greenhouse.io` board would
+  not do: many redirect to the company's own site.
+- **Auto-scroll off** reads only the first six boards.
 
 ## What a caught item shows
 
@@ -614,6 +690,10 @@ to `0` — it is the only place the threshold appears.
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
 | `content-dice.js` | The same for dice.com: cards, later pages by fetch, the job page |
 | `content-glassdoor.js` | The same for glassdoor.com: cards, "Show more jobs", the job page |
+| `content-builtin.js` | The same for builtin.com: cards, later pages by fetch, the job page |
+| `content-jobgether.js` | The same for jobgether.com: cards, later pages by fetch, the offer page |
+| `content-himalayas.js` | The same for himalayas.app: jobs and descriptions from its search API |
+| `content-greenhouse.js` | Greenhouse company boards (`BOARDS`) read through the Job Board API |
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |

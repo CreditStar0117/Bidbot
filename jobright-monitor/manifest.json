@@ -12,6 +12,12 @@
     "https://*.jobright.ai/*",
     "https://www.dice.com/*",
     "https://www.glassdoor.com/*",
+    "https://himalayas.app/*",
+    "https://builtin.com/*",
+    "https://jobgether.com/*",
+    "https://my.greenhouse.io/*",
+    "https://job-boards.greenhouse.io/*",
+    "https://boards-api.greenhouse.io/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://api.openai.com/*"
@@ -39,6 +45,26 @@
     {
       "matches": ["https://www.glassdoor.com/*"],
       "js": ["content-glassdoor.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://himalayas.app/*"],
+      "js": ["content-himalayas.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://builtin.com/*"],
+      "js": ["content-builtin.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://jobgether.com/*"],
+      "js": ["content-jobgether.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://my.greenhouse.io/*", "https://job-boards.greenhouse.io/*"],
+      "js": ["content-greenhouse.js"],
       "run_at": "document_idle"
     }
   ],
