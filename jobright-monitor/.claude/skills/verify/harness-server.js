@@ -80,18 +80,52 @@ const TYPES = {
   ".css": "text/css",
   ".js": "application/javascript",
   ".json": "application/json",
-  ".svg": "image/svg+xml"
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8"
 };
 
 const STUB = `<script>
 window.__bgListeners = [];
 window.__storage = {};
+window.__session = {};
 
-window.chrome = {
+// Any chrome.* the stub does not model (alarms, tabs, scripting, sidePanel,
+// ...) answers every call with a resolved promise, so background.js loads and
+// its message handlers run; a path that really needs tabs is not testable here.
+const __noop = () => new Proxy(function () {}, {
+  get: (_t, k) => (k === "then" ? undefined : __noop()),
+  apply: () => Promise.resolve(undefined)
+});
+const __area = (data) => ({
+  get(keys) {
+    const out = {};
+    const list = typeof keys === "string" ? [keys] : Array.isArray(keys) ? keys : Object.keys(data);
+    for (const k of list) if (k in data) out[k] = data[k];
+    return Promise.resolve(out);
+  },
+  set(obj) {
+    Object.assign(data, obj);
+    return Promise.resolve();
+  },
+  remove(keys) {
+    for (const k of [].concat(keys)) delete data[k];
+    return Promise.resolve();
+  }
+});
+
+window.chrome = new Proxy({
   runtime: {
     onInstalled: { addListener() {} },
     onStartup: { addListener() {} },
     onMessage: { addListener(fn) { window.__bgListeners.push(fn); } },
+    // Extension files (resume templates, presets/) are served from the same
+    // root as the panel, so a path under it is its URL.
+    // (No regex here: this stub is a template literal, which eats backslashes.)
+    getURL(path) {
+      let p = String(path);
+      while (p.startsWith("/")) p = p.slice(1);
+      return location.origin + "/" + p;
+    },
     // See gotcha #3 above: only sendResponse(...) ever resolves this — a
     // listener's return value is never treated as the reply.
     sendMessage(msg) {
@@ -106,21 +140,11 @@ window.chrome = {
     }
   },
   storage: {
-    local: {
-      get(keys) {
-        const out = {};
-        const list = typeof keys === "string" ? [keys] : Array.isArray(keys) ? keys : Object.keys(window.__storage);
-        for (const k of list) if (k in window.__storage) out[k] = window.__storage[k];
-        return Promise.resolve(out);
-      },
-      set(obj) {
-        Object.assign(window.__storage, obj);
-        return Promise.resolve();
-      }
-    }
+    local: __area(window.__storage),
+    session: __area(window.__session)
   },
   action: { setBadgeText() { return Promise.resolve(); }, setBadgeBackgroundColor() { return Promise.resolve(); } }
-};
+}, { get: (t, k) => (k in t ? t[k] : __noop()) });
 
 // Only api.openai.com is intercepted. EDIT THE RESPONSES BELOW per what
 // you're actually testing this session — this is a starting template, not a
