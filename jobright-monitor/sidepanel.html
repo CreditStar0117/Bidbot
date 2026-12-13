@@ -56,17 +56,29 @@
       </div>
 
       <div id="auto-controls">
-        <!-- Which job board Auto fetches from. Every board here but Monster is
-             wired up; Monster can be picked, and says so, but Start stays off. -->
+        <!-- Which job board Auto fetches from, grouped by the region it bids
+             in. Every board here but Monster is wired up; Monster can be
+             picked, and says so, but Start stays off. A board of the other
+             region than the active profile is refused at Start. -->
         <select id="jobSource" class="source-select" aria-label="Job board">
-          <option value="jobright">Jobright</option>
-          <option value="dice">Dice</option>
-          <option value="glassdoor">Glassdoor</option>
-          <option value="builtin">Built In</option>
-          <option value="jobgether">Jobgether</option>
-          <option value="himalayas">Himalayas</option>
-          <option value="greenhouse">Greenhouse</option>
-          <option value="monster">Monster</option>
+          <optgroup label="United States">
+            <option value="jobright">Jobright</option>
+            <option value="dice">Dice</option>
+            <option value="glassdoor">Glassdoor</option>
+            <option value="builtin">Built In</option>
+            <option value="jobgether">Jobgether</option>
+            <option value="himalayas">Himalayas</option>
+            <option value="greenhouse">Greenhouse</option>
+            <option value="monster">Monster</option>
+          </optgroup>
+          <optgroup label="Europe">
+            <option value="bestjobs">BestJobs (Romania)</option>
+            <option value="devjob">DevJob.ro</option>
+            <option value="ejobs">eJobs</option>
+            <option value="hipo">Hipo</option>
+            <option value="remjobs">RemJobs (Europe)</option>
+            <option value="firstengineer">FirstEngineer</option>
+          </optgroup>
         </select>
         <p id="sourceNote" class="hint warn source-note" hidden></p>
 
@@ -204,6 +216,11 @@
         <textarea id="masterResume" rows="12"
                   placeholder="Paste your full resume — every role, bullet and skill. Sent with each job description so the tailored resume is built from your real experience."></textarea>
         <p class="hint">Sent to OpenAI with every job, together with the prompt and the job description.</p>
+        <label class="field-label" for="fixedSummary">Fixed summary</label>
+        <textarea id="fixedSummary" rows="4"
+                  placeholder="Optional. Used word for word as the resume's summary."></textarea>
+        <p class="hint">When set, every resume carries exactly this summary, whatever ChatGPT writes.
+          Leave it blank to let ChatGPT write one for each job.</p>
       </section>
 
       <section id="subpane-resumeStyle" class="subpane" role="tabpanel" aria-labelledby="subtab-resumeStyle" hidden>
@@ -230,6 +247,31 @@
       </section>
 
       <section id="subpane-profile" class="subpane" role="tabpanel" aria-labelledby="subtab-profile" hidden>
+        <label class="field-label" for="savedProfiles">Saved profiles</label>
+        <select id="savedProfiles"></select>
+        <div class="controls profile-actions">
+          <button id="loadSavedProfile" type="button">Load</button>
+          <button id="deleteSavedProfile" type="button" class="danger" disabled>Delete</button>
+        </div>
+        <p class="hint">Load fills every setting from a profile you saved, or from a template that
+          ships with BidBot; press <strong>Save</strong> to use it. Your API key stays as it is.</p>
+
+        <label class="field-label" for="profileName">Save current settings as</label>
+        <div class="controls profile-save-as">
+          <input id="profileName" type="text" autocomplete="off" spellcheck="false" maxlength="60"
+                 placeholder="e.g. EU full stack">
+          <button id="saveProfileAs" type="button" disabled>Save as</button>
+        </div>
+        <p id="savedProfilesStatus" class="hint" hidden></p>
+
+        <label class="field-label" for="region">Region</label>
+        <select id="region">
+          <option value="US">United States</option>
+          <option value="EU">Europe</option>
+        </select>
+        <p class="hint">Which job boards this profile bids on. Start refuses a board from the other
+          region, so a resume written for one market is never sent to the other.</p>
+
         <label class="field-label" for="countryName">Country name</label>
         <input id="countryName" type="text" autocomplete="off" spellcheck="false"
                placeholder="e.g. United States">

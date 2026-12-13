@@ -796,3 +796,10 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .test-actions { margin-top: 6px; align-items: center; }
 .test-actions button { flex: none; }
 .test-actions .hint { margin: 0; }
+
+/* Saved profiles: Load and Delete under the list; the name box and its Save as
+   button share one row, the box taking the room. */
+.profile-actions { margin-top: 6px; }
+.profile-save-as { flex-wrap: nowrap; align-items: stretch; }
+.profile-save-as input[type="text"] { flex: 1 1 auto; min-width: 0; }
+.profile-save-as button { flex: none; }

@@ -4,6 +4,10 @@ A Chrome (MV3) extension. Opens `https://jobright.ai/jobs/recommend`, reads
 every recommendation card, and streams **job title · company · link** into a
 side panel docked to the right of the window — one card at a time, live.
 
+It reads US boards (Jobright, Dice, Glassdoor, Built In, Jobgether, Himalayas,
+Greenhouse) and EU boards (BestJobs, DevJob.ro, eJobs, Hipo, RemJobs,
+FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
+
 ## What it does
 
 1. **Opens the page.** Pressing **Start** finds an open recommendations tab or
@@ -217,6 +221,100 @@ posting URL — the page where the application is made.
   just the sign-in page. A company's `job-boards.greenhouse.io` board would
   not do: many redirect to the company's own site.
 - **Auto-scroll off** reads only the first six boards.
+
+## EU job boards
+
+The board picker has two groups, **United States** and **Europe**. The EU
+boards, all searched by the job title typed under the picker:
+
+| Board | What is read | Postings |
+|---|---|---|
+| BestJobs (Romania) | its JSON API, 24 a page, by cursor (`location[]=romania`); the cards the page embeds if the API does not answer | `.job-description` |
+| DevJob.ro | the whole public feed (`/api/jobsLight`) once, newest first; paused jobs and jobs written for another language than English or Romanian are left out | read by the generic fallbacks (the page renders in the browser) |
+| eJobs | the live results page: scrolled until no card is added, then **Next** pressed | `.jobs-show-main-description__content` |
+| Hipo | its server-rendered result pages, 20 a page, following `rel="next"` | `#anunt-content` |
+| RemJobs (Europe) | its JSON API with `region=europe`, 15 a page; closed jobs skipped | read by the generic fallbacks |
+| FirstEngineer | its server-rendered result pages, 25 a page | `.desc`, else its `JobPosting` structured data |
+
+Every request is made from the board's own tab, one at a time with a pause, so
+it carries your session and passes the site's bot checks the way your own
+browsing does. eJobs and RemJobs refuse anything that is not a browser; if a
+board shows a check page, pass it in the tab and press **Start** again.
+
+The same title rule as Greenhouse applies, so the sites' loose matches are
+dropped. A run stops at 50 new jobs, 400 cards read, 20 pages, or three pages
+in a row with no matching title. Each posting is opened in a tab, as on the US
+boards; the description is read from the board's own block, then the page's
+`JobPosting` structured data, then data the page embeds, and last the block
+holding the most paragraph text. Anything but the board's own block means its
+markup has moved: the job still goes through, and the selector at the top of
+that board's file is the thing to update.
+
+### Regions
+
+Every board is US or EU, and so is every profile (Settings → Profile →
+**Region**). **Start refuses a board of the other region**, before any tab
+opens, so a resume written for one market is never sent to the other. The
+panel says so under the picker as soon as the two disagree. A profile saved
+before regions existed is a US profile.
+
+### Saved profiles and the EU templates
+
+Settings → Profile → **Saved profiles** keeps a whole setup — prompt, master
+resume, fixed summary, resume style, region, country and applicant — under a
+name. **Load** fills the form and leaves it unsaved (**Save** applies it,
+**Revert** undoes it); **Save as** stores the form under the name and makes it
+the active profile in one step. The API key is never part of a named profile:
+**Load** keeps whatever key is typed.
+
+Two templates ship with the extension, under `presets/`:
+
+- **EU · Full stack** — software, frontend, backend and full stack roles;
+  headline "Senior Software Engineer".
+- **EU · Data engineer** — data and big-data roles; headline "Senior Data
+  Engineer".
+
+Both set Region EU, country Romania and the EU-1 style, and share one master
+resume (`presets/eu-master-resume.txt`) and one fixed summary. To start:
+
+1. Settings → Profile → pick a template → **Load**.
+2. ChatGPT setting → in **Master resume**, replace `{{FULL_NAME}}`,
+   `{{EMAIL}}`, `{{PHONE}}` and `{{LINKEDIN_URL}}` with your details.
+3. Profile → set **Applicant** to your name.
+4. Type a name under **Save current settings as** → **Save as**.
+
+Generation is refused while any `{{NAME}}`-style placeholder is left in the
+master resume or the fixed summary, so a template's placeholder never reaches
+OpenAI or a resume.
+
+### Fixed summary
+
+ChatGPT setting → **Fixed summary**. When set, every resume carries exactly
+that paragraph as its summary, whatever the model wrote; blank lets the model
+write one per job.
+
+### Bold keywords
+
+The EU prompts ask for technology keywords in `<strong>…</strong>`. In the
+summary and bullets, `<strong>`, `<b>` and `**markdown bold**` are rendered
+bold; every other tag, and a tag with any attribute, stays visible text.
+
+### Adding another EU board
+
+1. Write `content-<key>.js`: an immediately-run function that calls
+   `BidbotEuKit.run({ key, name, isListPage, pages, detail })` —
+   `pages(ctx)` is an async generator yielding arrays of
+   `{ title, company, href, location }`; `detail.selectors` lists where a
+   posting's description sits. `content-hipo.js` (fetched pages) and
+   `content-remjobs.js` (a JSON API) are short examples.
+2. `background.js` → `SOURCES`: add `{ name, region: "EU", url, patterns,
+   script: [EU_KIT, "content-<key>.js"] }`, and a search URL in `sourceUrl`
+   if the board has one.
+3. `manifest.json`: the host under `host_permissions`, and a
+   `content_scripts` entry with `["content-eu-kit.js", "content-<key>.js"]`.
+4. `sidepanel.html`: an `<option>` in the Europe group; `sidepanel.js`: the
+   key in `SOURCE_NAMES`, `EU_SOURCES` and `SOURCE_OPENING`.
+5. Reload the extension.
 
 ## What a caught item shows
 
@@ -686,7 +784,7 @@ to `0` — it is the only place the threshold appears.
 
 | File             | Role |
 |------------------|------|
-| `manifest.json`  | MV3 manifest, scoped to `jobright.ai` and `*.jobright.ai` |
+| `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
 | `content-dice.js` | The same for dice.com: cards, later pages by fetch, the job page |
 | `content-glassdoor.js` | The same for glassdoor.com: cards, "Show more jobs", the job page |
@@ -694,6 +792,11 @@ to `0` — it is the only place the threshold appears.
 | `content-jobgether.js` | The same for jobgether.com: cards, later pages by fetch, the offer page |
 | `content-himalayas.js` | The same for himalayas.app: jobs and descriptions from its search API |
 | `content-greenhouse.js` | Greenhouse company boards (`BOARDS`) read through the Job Board API |
+| `content-eu-kit.js` | Shared by every EU board: messages, limits, title match, paging loop, description fallbacks |
+| `content-bestjobs.js`, `content-devjob.js`, `content-ejobs.js`, `content-hipo.js`, `content-remjobs.js`, `content-firstengineer.js` | One EU board each: where its results and descriptions are |
+| `presets/eu-master-resume.txt` | The EU master resume, with `{{…}}` placeholders for contact details |
+| `presets/eu-fixed-summary.txt` | The summary every EU resume carries |
+| `presets/eu-fullstack-prompt.txt`, `presets/eu-data-engineer-prompt.txt` | The prompts of the two EU templates |
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
@@ -704,6 +807,7 @@ to `0` — it is the only place the threshold appears.
 | `resume_temples/resume-template-da1.html` | Style `DA-1`: classic serif, centred small-caps name and headings, a rule either side of each heading |
 | `resume_temples/resume-template-fs1.html` | Style `FS-1` (FS-style-1): centred header with a labelled contact line, a double rule over each capitals heading, "Role \| Company" in navy |
 | `resume_temples/resume-template-fs2.html` | Style `FS-2` (FS-style-2): all serif, centred capitals headings over a thin rule, "Company – Role \| dates" with the company in teal |
+| `resume_temples/resume-template-eu1.html` | Style `EU-1`: graph-paper sheet, monospace captions with a filled square, keywords in bold; the EU templates' style |
 
 ## Load it
 

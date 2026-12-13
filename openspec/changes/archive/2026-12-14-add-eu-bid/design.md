@@ -27,7 +27,7 @@ The URL the user gave for RemJobs (`/job`) is a 404; its search is the home page
 **Non-Goals:**
 - EU variants of the US boards (Himalayas, Jobgether, Greenhouse with an EU country). Possible later as a region parameter.
 - Several search titles in one run, automatic prompt choice by job title, applying to jobs. These are in the separate bid-automation plan.
-- Any backend or dashboard change.
+- Any dashboard change, and any backend change beyond the renderer fix in decision 9.
 
 ## Decisions
 
@@ -67,7 +67,7 @@ The active profile stays at `chrome.storage.local.profile`, so nothing has to mi
 
 ### 7. Emphasis is an allow-list applied after escaping
 
-Text is escaped exactly as now; then `**x**` becomes `<strong>x</strong>`, and only the exact escaped forms `&lt;strong&gt;`, `&lt;/strong&gt;`, `&lt;b&gt;`, `&lt;/b&gt;` are turned back into tags, balanced per string. A tag with attributes is never restored, so nothing executable can come through. Skill labels have `*` stripped. EU-1 gains `strong, b { font-weight: 700; }`, which the backend's PDF renderer reads like any other rule (it applies no browser defaults).
+Text is escaped exactly as now; then `**x**` becomes `<strong>x</strong>`, and only the exact escaped forms `&lt;strong&gt;`, `&lt;/strong&gt;`, `&lt;b&gt;`, `&lt;/b&gt;` are turned back into tags, balanced per string: an unclosed one is closed at the end, and a closing tag with nothing open stays escaped text. A tag with attributes is never restored, so nothing executable can come through. Skill labels have `*` stripped. EU-1 gains `strong, b { font-weight: 700; }`, which the backend's PDF renderer reads like any other rule (it applies no browser defaults).
 
 ### 8. The EU prompts
 
@@ -83,6 +83,16 @@ Both prompts keep the applicant's rules — fixed summary, SDLC-ordered bullets,
 - Headline: "Senior Software Engineer" (full stack); "Senior Data Engineer" (data). Data skill categories: Languages & Frameworks, Big Data & Processing, Streaming & Orchestration, Cloud & Infrastructure, Databases & Storage, DevOps & Testing.
 
 Country defaults to "Romania", where the applicant applies from; it is an editable field.
+
+### 9. The backend renderer ignores generated-content rules
+
+Verifying task 4.3 showed every EU-1 PDF broken: section headings were solid teal bars with no readable text, and each bullet list sat on a teal block. `parseCss` read `h2.section::before { background: var(--accent) }` as `h2.section` because `readCompound` strips pseudo selectors, so the caption's 8 px square was painted across the whole heading, in the heading's own colour. `ul li::before` and `.cert-item::before` did the same to bullets and certifications.
+
+`parseCss` now drops any selector aimed at a pseudo-element (`::x`, or the legacy `:before`, `:after`, `:first-line`, `:first-letter`). The renderer draws list bullets itself and never reads `content`, so nothing is lost. Pseudo-classes such as `:first-child` are still read as the element, as before. `docx.js` shares `parseCss`, so the .docx is fixed too.
+
+Compared template by template, old reader against new, only two styles change: EU-1 (the misapplied backgrounds go), and SF-1, whose `ul li::before` and `.skills p::before` set `color: var(--navy)`, so its bullets and skill lines printed navy. They now print in the body colour, as SF-1 already looks in the browser. DE-1, DA-1, FS-1, FS-2 and SF-2 are unchanged.
+
+*Alternative:* rewrite EU-1 without `::before`, like the FS/SF-2/DA styles. Rejected: the template is the user's design and renders correctly in the browser; the fault is the reader applying a rule to the wrong box.
 
 ## Risks / Trade-offs
 

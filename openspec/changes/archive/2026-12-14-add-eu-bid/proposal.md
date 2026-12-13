@@ -37,4 +37,5 @@ BidBot can only bid on US jobs today: every board it reads is a US search, and t
 - `jobright-monitor/sidepanel.html` / `.js` / `.css`: grouped board picker, Region and saved-profile controls in Settings → Profile, Fixed summary in ChatGPT setting.
 - `jobright-monitor/resume_temples/resume-template-eu1.html`: a `strong` rule so emphasis prints bold.
 - `jobright-monitor/README.md`: EU boards, profiles, how to add another board.
-- Backend and dashboard: no change. `user` = "Romania" creates that dashboard tab on first save, and PDFs are already A4.
+- `backend/src/htmlPdf.js`: the stylesheet reader skips rules aimed at generated content (`::before`, `::after`, …). Found while verifying EU-1: those rules were applied to the element itself, so every EU-1 PDF had blank teal section headings and teal-filled bullet lists. The .docx writer shares the reader and is fixed with it. Side effect: SF-1's bullet and skill text prints in its body colour instead of navy, as it already shows in the browser.
+- Dashboard: no change. `user` = "Romania" creates that dashboard tab on first save, and PDFs are already A4.

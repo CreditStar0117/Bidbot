@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Jobright Live Feed",
-  "version": "2.0.0",
-  "description": "Opens jobright.ai/jobs/recommend and streams every recommendation card — title, company, link — into a live right-hand side panel.",
+  "version": "2.1.0",
+  "description": "Streams job cards from US and EU job boards into a live right-hand side panel, then writes a tailored resume and cover letter for each job you accept.",
 
   "minimum_chrome_version": "116",
 
@@ -18,6 +18,18 @@
     "https://my.greenhouse.io/*",
     "https://job-boards.greenhouse.io/*",
     "https://boards-api.greenhouse.io/*",
+    "https://www.bestjobs.eu/*",
+    "https://bestjobs.eu/*",
+    "https://devjob.ro/*",
+    "https://www.devjob.ro/*",
+    "https://www.ejobs.ro/*",
+    "https://ejobs.ro/*",
+    "https://www.hipo.ro/*",
+    "https://hipo.ro/*",
+    "https://www.remjobs.works/*",
+    "https://remjobs.works/*",
+    "https://firstengineer.work/*",
+    "https://www.firstengineer.work/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://api.openai.com/*"
@@ -65,6 +77,36 @@
     {
       "matches": ["https://my.greenhouse.io/*", "https://job-boards.greenhouse.io/*"],
       "js": ["content-greenhouse.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.bestjobs.eu/*", "https://bestjobs.eu/*"],
+      "js": ["content-eu-kit.js", "content-bestjobs.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://devjob.ro/*", "https://www.devjob.ro/*"],
+      "js": ["content-eu-kit.js", "content-devjob.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.ejobs.ro/*", "https://ejobs.ro/*"],
+      "js": ["content-eu-kit.js", "content-ejobs.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.hipo.ro/*", "https://hipo.ro/*"],
+      "js": ["content-eu-kit.js", "content-hipo.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.remjobs.works/*", "https://remjobs.works/*"],
+      "js": ["content-eu-kit.js", "content-remjobs.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://firstengineer.work/*", "https://www.firstengineer.work/*"],
+      "js": ["content-eu-kit.js", "content-firstengineer.js"],
       "run_at": "document_idle"
     }
   ],

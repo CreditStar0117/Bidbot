@@ -80,28 +80,96 @@ function jobgetherSearchUrl(title) {
 // site — Greenhouse's own goes to greenhouse.com — where no script runs.
 const GREENHOUSE_HOME = "https://my.greenhouse.io/jobs";
 
+// ---------------------------------------------------------------------------
+// EU boards
+//
+// Each is read by content-eu-kit.js, which every EU board shares, plus a small
+// adapter file of its own — so `script` is a list of files for them. A blank
+// title falls back to the same default as the US boards.
+// ---------------------------------------------------------------------------
+
+const searchTitleOf = (title) => String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+
+// "Full-Stack Developer (Node.js)" -> "full-stack-developer-node-js": the form
+// eJobs and Hipo put a keyword into their search paths.
+const searchSlug = (title) =>
+  searchTitleOf(title)
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "data-engineer";
+
+// BestJobs' Romania list for the keyword. content-bestjobs.js reads the jobs
+// from the API behind that list.
+function bestjobsSearchUrl(title) {
+  return `https://www.bestjobs.eu/en/jobs-in-romania?${new URLSearchParams({ keyword: searchTitleOf(title) })}`;
+}
+
+// DevJob has no search page to open: content-devjob.js reads every live job
+// from its public feed and keeps the ones whose title matches.
+const DEVJOB_HOME = "https://devjob.ro/";
+
+function ejobsSearchUrl(title) {
+  return `https://www.ejobs.ro/locuri-de-munca/${searchSlug(title)}`;
+}
+
+function hipoSearchUrl(title) {
+  return `https://www.hipo.ro/locuri-de-munca/cautajob/Toate-Domeniile/Toate-Orasele/${searchSlug(title)}`;
+}
+
+// RemJobs' search is its home page; region=europe is the same filter its own
+// panel sets.
+function remjobsSearchUrl(title) {
+  return `https://www.remjobs.works/?${new URLSearchParams({ q: searchTitleOf(title), region: "europe" })}`;
+}
+
+function firstengineerSearchUrl(title) {
+  return `https://firstengineer.work/jobs?${new URLSearchParams({ q: searchTitleOf(title) })}`;
+}
+
+const EU_KIT = "content-eu-kit.js";
+
 // Only the searchable boards with a search page take the title in the url;
-// Jobright's and Greenhouse's are fixed.
+// Jobright's, Greenhouse's and DevJob's are fixed.
 function sourceUrl(sourceKey, searchTitle) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle);
   if (sourceKey === "himalayas") return himalayasSearchUrl(searchTitle);
   if (sourceKey === "builtin") return builtinSearchUrl(searchTitle);
   if (sourceKey === "jobgether") return jobgetherSearchUrl(searchTitle);
+  if (sourceKey === "bestjobs") return bestjobsSearchUrl(searchTitle);
+  if (sourceKey === "ejobs") return ejobsSearchUrl(searchTitle);
+  if (sourceKey === "hipo") return hipoSearchUrl(searchTitle);
+  if (sourceKey === "remjobs") return remjobsSearchUrl(searchTitle);
+  if (sourceKey === "firstengineer") return firstengineerSearchUrl(searchTitle);
   return null;
 }
 
+// `region` is which applications a board is for: a profile only runs on the
+// boards of its own region (see START), so a US resume never goes to an EU job.
+// As adjectives: "a US board", "European jobs".
+const REGION_NAMES = { US: "US", EU: "European" };
+
 const SOURCES = {
-  jobright: { name: "Jobright", url: TARGET, patterns: RECOMMEND_PATTERNS, script: "content.js" },
-  dice: { name: "Dice", url: diceSearchUrl(), patterns: ["https://www.dice.com/jobs*"], script: "content-dice.js" },
+  jobright: { name: "Jobright", region: "US", url: TARGET, patterns: RECOMMEND_PATTERNS, script: "content.js" },
+  dice: {
+    name: "Dice",
+    region: "US",
+    url: diceSearchUrl(),
+    patterns: ["https://www.dice.com/jobs*"],
+    script: "content-dice.js"
+  },
   glassdoor: {
     name: "Glassdoor",
+    region: "US",
     url: glassdoorSearchUrl(),
     patterns: ["https://www.glassdoor.com/Job/*"],
     script: "content-glassdoor.js"
   },
   himalayas: {
     name: "Himalayas",
+    region: "US",
     url: himalayasSearchUrl(),
     // The list pages only — job pages (/companies/…) are not feed tabs.
     patterns: ["https://himalayas.app/jobs*"],
@@ -109,6 +177,7 @@ const SOURCES = {
   },
   builtin: {
     name: "Built In",
+    region: "US",
     url: builtinSearchUrl(),
     // The search pages only — job pages are /job/…, not /jobs.
     patterns: ["https://builtin.com/jobs*"],
@@ -116,6 +185,7 @@ const SOURCES = {
   },
   jobgether: {
     name: "Jobgether",
+    region: "US",
     url: jobgetherSearchUrl(),
     // The search pages only — offer pages are /offer/….
     patterns: ["https://jobgether.com/search-offers*"],
@@ -123,10 +193,56 @@ const SOURCES = {
   },
   greenhouse: {
     name: "Greenhouse",
+    region: "US",
     url: GREENHOUSE_HOME,
     // Signed out, /jobs lands on /users/sign_in; any MyGreenhouse tab will do.
     patterns: ["https://my.greenhouse.io/*"],
     script: "content-greenhouse.js"
+  },
+
+  // Europe. Every pattern is the board's list pages only — never its posting
+  // pages, which are opened and closed by the visit queue.
+  bestjobs: {
+    name: "BestJobs",
+    region: "EU",
+    url: bestjobsSearchUrl(),
+    patterns: ["https://www.bestjobs.eu/en/jobs*"], // postings are /en/job/<slug>
+    script: [EU_KIT, "content-bestjobs.js"]
+  },
+  devjob: {
+    name: "DevJob.ro",
+    region: "EU",
+    url: DEVJOB_HOME,
+    patterns: ["https://devjob.ro/", "https://devjob.ro/?*"], // postings are /jobs/<slug>
+    script: [EU_KIT, "content-devjob.js"]
+  },
+  ejobs: {
+    name: "eJobs",
+    region: "EU",
+    url: ejobsSearchUrl(),
+    patterns: ["https://www.ejobs.ro/locuri-de-munca*"], // postings are /user/locuri-de-munca/…
+    script: [EU_KIT, "content-ejobs.js"]
+  },
+  hipo: {
+    name: "Hipo",
+    region: "EU",
+    url: hipoSearchUrl(),
+    patterns: ["https://www.hipo.ro/locuri-de-munca/cautajob*"], // postings are …/locuri_de_munca/<id>/…
+    script: [EU_KIT, "content-hipo.js"]
+  },
+  remjobs: {
+    name: "RemJobs",
+    region: "EU",
+    url: remjobsSearchUrl(),
+    patterns: ["https://www.remjobs.works/", "https://www.remjobs.works/?*"], // postings are /job/…
+    script: [EU_KIT, "content-remjobs.js"]
+  },
+  firstengineer: {
+    name: "FirstEngineer",
+    region: "EU",
+    url: firstengineerSearchUrl(),
+    patterns: ["https://firstengineer.work/jobs*"], // postings are /job/<slug>
+    script: [EU_KIT, "content-firstengineer.js"]
   }
 };
 
@@ -326,9 +442,18 @@ const PROFILE_DEFAULTS = {
   // cosmetic and takes effect on the next job generated.
   resumeStyle: DEFAULT_RESUME_STYLE,
 
+  // Which boards this profile bids on — "US" or "EU". Start refuses a board
+  // of the other region. A profile stored before regions existed reads as US,
+  // which is what every board it could have been used on was.
+  region: "US",
+
   // The candidate's full resume, sent with every job so the tailored one is
   // built from real experience rather than from the job description alone.
   masterResume: "",
+
+  // A summary used word for word in place of the one the model writes. Blank
+  // lets the model write it, as before.
+  fixedSummary: "",
 
   prompt: [
     "You are an expert resume writer. Given the job description and the master",
@@ -367,8 +492,117 @@ async function getProfile() {
 
 async function setProfile(patch) {
   const profile = { ...(await getProfile()), ...patch };
+  profile.region = profile.region === "EU" ? "EU" : "US";
   await chrome.storage.local.set({ profile });
   return profile;
+}
+
+// ---------------------------------------------------------------------------
+// Saved profiles and templates
+//
+// The whole Settings setup can be kept under a name and loaded back, so moving
+// between US and EU bidding is a Load and a Save instead of pasting a prompt
+// and a master resume again. The active profile stays where it always was
+// (`profile`); named ones sit beside it in `savedProfiles`.
+//
+// The API key is never copied into a named profile: it is one key for every
+// profile, and a copy per profile would be one more place to leak it from.
+//
+// Templates are named profiles that ship with the extension. Their long texts
+// are files under presets/, read the way the resume templates are.
+// ---------------------------------------------------------------------------
+
+const SAVED_FIELDS = Object.keys(PROFILE_DEFAULTS).filter((f) => f !== "apiKey");
+const MAX_PROFILE_NAME = 60;
+
+const EU_TEMPLATE_BASE = {
+  region: "EU",
+  countryName: "Romania",
+  resumeStyle: "EU-1",
+  masterResume: { file: "presets/eu-master-resume.txt" },
+  fixedSummary: { file: "presets/eu-fixed-summary.txt" }
+};
+
+const PROFILE_TEMPLATES = {
+  "EU · Full stack": { ...EU_TEMPLATE_BASE, prompt: { file: "presets/eu-fullstack-prompt.txt" } },
+  "EU · Data engineer": { ...EU_TEMPLATE_BASE, prompt: { file: "presets/eu-data-engineer-prompt.txt" } }
+};
+
+const presetCache = new Map();
+
+async function readPreset(file) {
+  if (presetCache.has(file)) return presetCache.get(file);
+  let res;
+  try {
+    res = await fetch(chrome.runtime.getURL(file));
+  } catch {
+    res = null;
+  }
+  if (!res?.ok) throw new Error(`could not read ${file} — check it exists, then reload the extension`);
+  // Trailing newlines are an editor's, not the text's.
+  const text = (await res.text()).replace(/\s+$/, "");
+  presetCache.set(file, text);
+  return text;
+}
+
+async function templateFields(name) {
+  const spec = PROFILE_TEMPLATES[name];
+  const fields = {};
+  for (const [key, value] of Object.entries(spec)) {
+    fields[key] = value && typeof value === "object" ? await readPreset(value.file) : value;
+  }
+  return fields;
+}
+
+async function getSavedProfiles() {
+  const { savedProfiles = {} } = await chrome.storage.local.get("savedProfiles");
+  return savedProfiles;
+}
+
+const profileLists = (saved) => ({
+  saved: Object.keys(saved).sort((a, b) => a.localeCompare(b)),
+  templates: Object.keys(PROFILE_TEMPLATES)
+});
+
+const pickSaved = (profile) =>
+  Object.fromEntries(SAVED_FIELDS.filter((f) => profile?.[f] !== undefined).map((f) => [f, profile[f]]));
+
+// A named profile's fields — never the key. A template has every field it
+// sets and nothing else; the panel keeps what is typed for the rest.
+async function loadNamedProfile(name, template) {
+  if (template) {
+    if (!Object.hasOwn(PROFILE_TEMPLATES, name)) throw new Error(`no template called "${name}"`);
+    return templateFields(name);
+  }
+  const saved = await getSavedProfiles();
+  if (!Object.hasOwn(saved, name)) throw new Error(`no saved profile called "${name}"`);
+  return pickSaved(saved[name]);
+}
+
+// Stores the form under `name` and makes it the active profile, the way "Save
+// as" does anywhere: afterwards what is on screen is saved, under that name.
+async function saveProfileAs(name, form) {
+  name = String(name || "").trim().slice(0, MAX_PROFILE_NAME);
+  if (!name) throw new Error("the profile needs a name");
+  if (Object.hasOwn(PROFILE_TEMPLATES, name)) throw new Error(`"${name}" is a template's name — pick another`);
+
+  const saved = await getSavedProfiles();
+  const replaced = Object.hasOwn(saved, name);
+  // The typed key is saved to the active profile, as plain Save would, but
+  // pickSaved keeps it out of the named copy.
+  const key = form?.apiKey === undefined ? {} : { apiKey: String(form.apiKey).trim() };
+  const profile = await setProfile({ ...pickSaved(form), ...key });
+  saved[name] = pickSaved(profile);
+  await chrome.storage.local.set({ savedProfiles: saved });
+  return { name, replaced, profile, profiles: profileLists(saved) };
+}
+
+async function deleteSavedProfile(name) {
+  if (Object.hasOwn(PROFILE_TEMPLATES, name)) throw new Error("a template cannot be deleted");
+  const saved = await getSavedProfiles();
+  delete saved[name];
+  await chrome.storage.local.set({ savedProfiles: saved });
+  return { profiles: profileLists(saved) };
 }
 
 // ---------------------------------------------------------------------------
@@ -512,11 +746,12 @@ async function ensureContentScript(tabId, { attempts = 5, gapMs = 300, signal, s
   for (let i = 0; i < attempts; i++) {
     if (signal?.aborted) throw new Error(STOPPED);
     try {
-      // Both content scripts no-op on re-injection, so injecting a tab that
-      // already has one costs nothing and cannot double up the stream.
+      // Every content script no-ops on re-injection, so injecting a tab that
+      // already has one costs nothing and cannot double up the stream. An EU
+      // board's script is two files, the shared kit first.
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: false },
-        files: [script]
+        files: [].concat(script)
       });
     } catch (err) {
       lastError = err; // navigated mid-inject, or not an injectable page
@@ -1192,6 +1427,44 @@ const escapeHtml = (s) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
+// Escaped text with one exception: bold. A prompt may ask for keywords in
+// <strong> (the EU prompts do), and a model may write **markdown bold** — both
+// come out as <strong>. Only the four exact escaped tags are turned back into
+// markup, so a tag with any attribute, or any other tag, stays visible text.
+// Each string is balanced on its own: an opening tag left open is closed at its
+// end, and a closing tag with nothing open stays as text.
+const EMPHASIS_TAG = /&lt;(\/?)(strong|b)&gt;/gi;
+
+function richText(s) {
+  const marked = String(s).replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>");
+  const escaped = escapeHtml(marked);
+
+  const open = [];
+  let out = "";
+  let last = 0;
+  for (const m of escaped.matchAll(EMPHASIS_TAG)) {
+    out += escaped.slice(last, m.index);
+    last = m.index + m[0].length;
+    const tag = m[2].toLowerCase();
+    if (!m[1]) {
+      open.push(tag);
+      out += `<${tag}>`;
+    } else if (open.includes(tag)) {
+      // Closes everything opened inside it too, so the markup always nests.
+      while (open.length) {
+        const top = open.pop();
+        out += `</${top}>`;
+        if (top === tag) break;
+      }
+    } else {
+      out += m[0];
+    }
+  }
+  out += escaped.slice(last);
+  while (open.length) out += `</${open.pop()}>`;
+  return out;
+}
+
 // One role's block: from <div class="job"> through its bullet list and the
 // closing tag after it. Every block in the template matches; the first one is
 // the pattern each role is drawn from, and all of them are replaced.
@@ -1286,7 +1559,7 @@ function removeByClass(html, cls) {
   return html;
 }
 
-const bulletsHtml = (bullets) => bullets.map((b) => `      <li>${escapeHtml(b)}</li>`).join("\n");
+const bulletsHtml = (bullets) => bullets.map((b) => `      <li>${richText(b)}</li>`).join("\n");
 
 function jobHtml(pattern, entry, index) {
   let html = pattern;
@@ -1388,6 +1661,9 @@ function fillContact(html, contact) {
 // "Label: a, b, c", so the split costs that style nothing.
 function skillsHtml(lines) {
   return lines
+    // "**Languages & Frameworks:** Java" — the template bolds the label itself,
+    // so markdown bold is only noise here.
+    .map((line) => String(line).replace(/\*\*/g, "").trim())
     .map((line) => {
       const i = String(line).indexOf(":");
       if (i === -1) return `    <p>${escapeHtml(line)}</p>`;
@@ -1412,7 +1688,7 @@ function buildResumeHtml(template, data) {
 
   html = html.replace(
     /(<p[^>]*id="summary"[^>]*>)([\s\S]*?)(<\/p>)/,
-    (_m, open, _inner, close) => `${open}${escapeHtml(data.SUMMARY)}${close}`
+    (_m, open, _inner, close) => `${open}${richText(data.SUMMARY)}${close}`
   );
 
   html = html.replace(
@@ -1876,6 +2152,17 @@ const GENERATE_TIMEOUT_MS = 120000;
 const OPENAI_NETWORK_RETRIES = 2;
 const OPENAI_RETRY_DELAY_MS = 3000;
 
+// {{FULL_NAME}}, {{EMAIL}} and the like: the holes a template leaves for the
+// applicant to fill, in the two texts that end up on the resume.
+const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/g;
+const PLACEHOLDER_FIELDS = { masterResume: "master resume", fixedSummary: "fixed summary" };
+
+function unfilledPlaceholders(profile) {
+  return Object.entries(PLACEHOLDER_FIELDS)
+    .map(([key, field]) => ({ field, tokens: [...new Set(String(profile?.[key] || "").match(PLACEHOLDER_RE) || [])] }))
+    .filter((u) => u.tokens.length);
+}
+
 async function generateResume(profile, detail, signal) {
   if (!profile.apiKey) {
     return { ok: false, skipped: true, error: "no API key set — open ChatGPT setting on the Generate tab" };
@@ -1885,6 +2172,18 @@ async function generateResume(profile, detail, signal) {
   const description = detail.descriptionText;
   if (!description) {
     return { ok: false, skipped: true, error: "no description was read from the page" };
+  }
+
+  // A template's {{FULL_NAME}} left in place would go to the model and come
+  // back on the resume an employer reads. Refused before any request is made.
+  const unfilled = unfilledPlaceholders(profile);
+  if (unfilled.length) {
+    return {
+      ok: false,
+      error:
+        `the ${unfilled.map((u) => `${u.field} still has ${u.tokens.join(", ")}`).join("; ")} — ` +
+        "fill them in under Settings → ChatGPT setting and Save"
+    };
   }
 
   let template;
@@ -1989,6 +2288,11 @@ async function generateResume(profile, detail, signal) {
       // the panel instead of only being described.
       return { ok: false, error: err.message, raw: text };
     }
+
+    // A pinned summary replaces the model's before anything is built, so the
+    // page, the panel and the PDF all show the same text.
+    const fixedSummary = String(profile.fixedSummary || "").trim();
+    if (fixedSummary) parsed.SUMMARY = fixedSummary;
 
     const { html, warnings } = buildResumeHtml(template, parsed);
     if (!parsed.coverletter) warnings.push("no coverletter in the answer");
@@ -2306,6 +2610,21 @@ async function handle(msg) {
         return { ok: false, error: `${sourceKey} is not supported yet — only ${names}` };
       }
 
+      // A profile bids only on its own region's boards: its prompt, master
+      // resume and country are written for those employers. Checked before
+      // anything is opened or any run state is touched.
+      const profileRegion = (await getProfile()).region;
+      if (baseSource.region !== profileRegion) {
+        return {
+          ok: false,
+          regionMismatch: true,
+          error:
+            `${baseSource.name} is a ${REGION_NAMES[baseSource.region]} board, but the active profile bids on ` +
+            `${REGION_NAMES[profileRegion]} jobs — load ${baseSource.region === "EU" ? "an EU" : "a US"} profile, ` +
+            "or change Region, in Settings → Profile"
+        };
+      }
+
       // Only overridden for the boards with a search url (sourceUrl returns
       // null for Jobright), so `source === SOURCES.jobright` downstream in
       // openFeedTab still holds and that tab is never force-navigated.
@@ -2361,8 +2680,23 @@ async function handle(msg) {
       return {
         ok: true,
         profile: await getProfile(),
-        styles: listCustomStyles(await getCustomStyles())
+        styles: listCustomStyles(await getCustomStyles()),
+        profiles: profileLists(await getSavedProfiles())
       };
+
+    case "LIST_PROFILES":
+      return { ok: true, profiles: profileLists(await getSavedProfiles()) };
+
+    // The fields only: the panel fills its form with them and leaves the
+    // change for Save (or Revert) to settle.
+    case "LOAD_PROFILE":
+      return { ok: true, name: msg.name, fields: await loadNamedProfile(msg.name, !!msg.template) };
+
+    case "SAVE_PROFILE_AS":
+      return { ok: true, ...(await saveProfileAs(msg.name, msg.profile)) };
+
+    case "DELETE_PROFILE":
+      return { ok: true, ...(await deleteSavedProfile(msg.name)) };
 
     case "ADD_STYLE":
       return { ok: true, ...(await addCustomStyle(msg.name, msg.file, msg.html)) };

@@ -46,6 +46,9 @@ function syncButtons() {
 // but Monster has a content script; Monster can be picked but has no fetcher
 // yet, so Start stays off and the panel says why. The choice is remembered in
 // this panel's own storage.
+//
+// Boards are US or EU. The worker refuses Start on a board of the other region
+// than the active profile; the note under the picker says so before Start.
 // ---------------------------------------------------------------------------
 
 const SOURCE_NAMES = {
@@ -56,9 +59,24 @@ const SOURCE_NAMES = {
   jobgether: "Jobgether",
   himalayas: "Himalayas",
   greenhouse: "Greenhouse",
-  monster: "Monster"
+  monster: "Monster",
+  bestjobs: "BestJobs",
+  devjob: "DevJob.ro",
+  ejobs: "eJobs",
+  hipo: "Hipo",
+  remjobs: "RemJobs",
+  firstengineer: "FirstEngineer"
 };
-const SUPPORTED_SOURCES = new Set(["jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse"]);
+const EU_SOURCES = new Set(["bestjobs", "devjob", "ejobs", "hipo", "remjobs", "firstengineer"]);
+const SUPPORTED_SOURCES = new Set([
+  "jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse",
+  ...EU_SOURCES
+]);
+const sourceRegion = (source) => (EU_SOURCES.has(source) ? "EU" : "US");
+// The saved profile's region, once it has loaded. Kept here rather than read
+// off savedProfile, which is declared further down than the first
+// selectSource() call.
+let profileRegion = null;
 // What the status line says while a run opens that board's page.
 const SOURCE_OPENING = {
   jobright: "Opening jobright.ai/jobs/recommend…",
@@ -67,7 +85,13 @@ const SOURCE_OPENING = {
   builtin: "Opening the Built In job search…",
   jobgether: "Opening the Jobgether job search…",
   himalayas: "Opening the Himalayas job search…",
-  greenhouse: "Reading the Greenhouse company boards…"
+  greenhouse: "Reading the Greenhouse company boards…",
+  bestjobs: "Opening the BestJobs search…",
+  devjob: "Opening DevJob.ro…",
+  ejobs: "Opening the eJobs search…",
+  hipo: "Opening the Hipo search…",
+  remjobs: "Opening the RemJobs search…",
+  firstengineer: "Opening the FirstEngineer search…"
 };
 const SOURCE_KEY = "jobSource";
 
@@ -82,7 +106,7 @@ try {
 // The boards other than Jobright search by a typed keyword; its recommend feed
 // is personalized and has no search term to type. Remembered the same way the
 // board choice is.
-const SEARCHABLE_SOURCES = new Set(["dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse"]);
+const SEARCHABLE_SOURCES = new Set(["dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse", ...EU_SOURCES]);
 const SEARCH_TITLE_KEY = "searchTitle";
 
 let searchTitle = "";
@@ -250,7 +274,8 @@ function addDetail(key, detail) {
   }
 
   // Confirms the trim actually bit, rather than leaving you to eyeball the HTML.
-  if (detail.descriptionFound) {
+  // The EU boards' reader does no trimming, so it reports no counts.
+  if (detail.descriptionFound && typeof detail.droppedSections === "number") {
     box.appendChild(
       field(
         "Trimmed",
@@ -502,14 +527,34 @@ const jobSourceEl = $("jobSource");
 const sourceNoteEl = $("sourceNote");
 const searchTitleEl = $("searchTitle");
 
+// Says why Start will not work on this board, before it is pressed: the board
+// has no fetcher yet, or it is of the other region than the saved profile.
+// Run again whenever either side changes.
+function syncSourceNote() {
+  let note = "";
+  const region = sourceRegion(jobSource);
+  if (!SUPPORTED_SOURCES.has(jobSource)) {
+    note = `${SOURCE_NAMES[jobSource]} is not connected yet — every other board fetches jobs.`;
+  } else if (profileRegion && profileRegion !== region) {
+    note = region === "EU"
+      ? `${SOURCE_NAMES[jobSource]} is a European board, but the active profile bids on US jobs — ` +
+        "load an EU profile under Settings → Profile, then Save."
+      : `${SOURCE_NAMES[jobSource]} is a US board, but the active profile bids on European jobs — ` +
+        "load a US profile under Settings → Profile, then Save.";
+  }
+  sourceNoteEl.hidden = !note;
+  sourceNoteEl.textContent = note;
+}
+
+function noteProfileRegion(profile) {
+  profileRegion = profile?.region === "EU" ? "EU" : "US";
+  syncSourceNote();
+}
+
 function selectSource(source) {
   jobSource = source;
   jobSourceEl.value = source;
-  const supported = SUPPORTED_SOURCES.has(source);
-  sourceNoteEl.hidden = supported;
-  sourceNoteEl.textContent = supported
-    ? ""
-    : `${SOURCE_NAMES[source]} is not connected yet — every other board fetches jobs.`;
+  syncSourceNote();
   searchTitleEl.hidden = !SEARCHABLE_SOURCES.has(source);
   try {
     localStorage.setItem(SOURCE_KEY, source);
@@ -649,17 +694,19 @@ manualGenerateEl.addEventListener("click", async () => {
 // prompt is not written on every keystroke.
 // ---------------------------------------------------------------------------
 
-// Everything the ChatGPT setting screen holds. `model` and `resumeStyle` are
-// handled separately because they are selects — model with a free-text escape
-// hatch, resumeStyle with the built-in list plus any added with Style add; the
-// rest are plain inputs and textareas, read and written the same way.
-const PROFILE_TEXT_FIELDS = ["apiKey", "prompt", "masterResume", "countryName", "applicant"];
-const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, "model", "resumeStyle"];
+// Everything the ChatGPT setting screen holds. `model`, `resumeStyle` and
+// `region` are handled separately because they are selects — model with a
+// free-text escape hatch, resumeStyle with the built-in list plus any added
+// with Style add, region with US and EU only; the rest are plain inputs and
+// textareas, read and written the same way.
+const PROFILE_TEXT_FIELDS = ["apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant"];
+const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, "model", "resumeStyle", "region"];
 
 const CUSTOM_MODEL = "__custom__";
 const DEFAULT_RESUME_STYLE = "DE-1";
 const modelEl = $("model");
 const resumeStyleEl = $("resumeStyle");
+const regionEl = $("region");
 const modelCustomEl = $("modelCustom");
 const saveProfileEl = $("saveProfile");
 const revertProfileEl = $("revertProfile");
@@ -684,7 +731,8 @@ function setModelControls(model) {
 function readForm() {
   const out = {
     model: modelEl.value === CUSTOM_MODEL ? modelCustomEl.value.trim() : modelEl.value,
-    resumeStyle: resumeStyleEl.value
+    resumeStyle: resumeStyleEl.value,
+    region: regionEl.value
   };
   for (const f of PROFILE_TEXT_FIELDS) out[f] = $(f).value;
   out.apiKey = out.apiKey.trim();
@@ -694,6 +742,9 @@ function readForm() {
 function fillForm(profile) {
   for (const f of PROFILE_TEXT_FIELDS) $(f).value = profile[f] ?? "";
   setModelControls(profile.model ?? "");
+  // A profile stored before regions existed bids on US boards, as the worker
+  // reads it too.
+  regionEl.value = profile.region === "EU" ? "EU" : "US";
   // A style this build does not carry — one stored by a later build, or one
   // since removed — would otherwise leave the select blank. Showing the
   // default instead matches what the worker will actually fall back to, and
@@ -746,6 +797,8 @@ async function loadProfile() {
   savedProfile = reply.profile;
   fillForm(savedProfile);
   syncProfileButtons();
+  renderProfileList(reply.profiles);
+  noteProfileRegion(savedProfile);
 }
 
 // ---------------------------------------------------------------------------
@@ -895,6 +948,7 @@ resumeStyleEl.addEventListener("change", () => {
   syncRemoveStyle();
   syncProfileButtons();
 });
+regionEl.addEventListener("change", syncProfileButtons);
 
 saveProfileEl.addEventListener("click", async () => {
   const patch = readForm();
@@ -918,6 +972,7 @@ saveProfileEl.addEventListener("click", async () => {
   savedProfile = reply.profile;
   fillForm(savedProfile); // echo back what was actually stored, e.g. trimmed
   syncProfileButtons();
+  noteProfileRegion(savedProfile);
 
   profileStatusEl.className = "hint saved";
   profileStatusEl.textContent = "Saved.";
@@ -929,6 +984,148 @@ saveProfileEl.addEventListener("click", async () => {
 revertProfileEl.addEventListener("click", () => {
   if (savedProfile) fillForm(savedProfile);
   syncProfileButtons();
+});
+
+// ---------------------------------------------------------------------------
+// Saved profiles
+//
+// A whole setup — prompt, master resume, fixed summary, style, region, country
+// and applicant — kept under a name. Load fills the form and leaves it unsaved,
+// so Save applies it and Revert undoes it, like any other edit. Save as stores
+// the form under a name and makes it the active profile in one step. Templates
+// ship with BidBot and cannot be deleted or overwritten. The API key is never
+// part of a named profile: Load keeps whatever key is typed.
+// ---------------------------------------------------------------------------
+
+const savedProfilesEl = $("savedProfiles");
+const loadSavedProfileEl = $("loadSavedProfile");
+const deleteSavedProfileEl = $("deleteSavedProfile");
+const profileNameEl = $("profileName");
+const saveProfileAsEl = $("saveProfileAs");
+const savedProfilesStatusEl = $("savedProfilesStatus");
+const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/;
+
+function showSavedProfilesStatus(text, kind = "") {
+  savedProfilesStatusEl.hidden = !text;
+  savedProfilesStatusEl.className = `hint ${kind}`.trim();
+  savedProfilesStatusEl.textContent = text;
+}
+
+// Option values carry the kind, since a saved profile may share a name with
+// nothing but a template is never shadowed: "saved:<name>" / "template:<name>".
+function renderProfileList(lists, select) {
+  const keep = select ?? savedProfilesEl.value;
+  savedProfilesEl.replaceChildren();
+  const group = (label, names, kind) => {
+    if (!names?.length) return;
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = label;
+    for (const name of names) {
+      const option = document.createElement("option");
+      option.value = `${kind}:${name}`;
+      option.textContent = name;
+      optgroup.appendChild(option);
+    }
+    savedProfilesEl.appendChild(optgroup);
+  };
+  group("Your profiles", lists?.saved, "saved");
+  group("Templates", lists?.templates, "template");
+  if ([...savedProfilesEl.options].some((o) => o.value === keep)) savedProfilesEl.value = keep;
+  syncSavedProfileButtons();
+}
+
+function selectedProfile() {
+  const value = savedProfilesEl.value || "";
+  const i = value.indexOf(":");
+  if (i === -1) return null;
+  return { template: value.slice(0, i) === "template", name: value.slice(i + 1) };
+}
+
+function syncSavedProfileButtons() {
+  const picked = selectedProfile();
+  loadSavedProfileEl.disabled = !picked;
+  deleteSavedProfileEl.disabled = !picked || picked.template;
+  saveProfileAsEl.disabled = !profileNameEl.value.trim();
+}
+
+savedProfilesEl.addEventListener("change", () => {
+  syncSavedProfileButtons();
+  showSavedProfilesStatus("");
+});
+profileNameEl.addEventListener("input", syncSavedProfileButtons);
+profileNameEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !saveProfileAsEl.disabled) saveProfileAsEl.click();
+});
+
+loadSavedProfileEl.addEventListener("click", async () => {
+  const picked = selectedProfile();
+  if (!picked) return;
+  loadSavedProfileEl.disabled = true;
+  const reply = await send({ type: "LOAD_PROFILE", name: picked.name, template: picked.template });
+  syncSavedProfileButtons();
+  if (!reply.ok) {
+    showSavedProfilesStatus(`Could not load: ${reply.error}`, "warn");
+    return;
+  }
+  // What the profile does not set — and always the key — stays as typed.
+  const edits = readForm();
+  fillForm({ ...edits, ...reply.fields, apiKey: edits.apiKey });
+  if (!picked.template) profileNameEl.value = picked.name;
+  syncSavedProfileButtons();
+  syncProfileButtons();
+
+  const now = readForm();
+  const unfilled = PLACEHOLDER_RE.test(now.masterResume) || PLACEHOLDER_RE.test(now.fixedSummary);
+  showSavedProfilesStatus(
+    unfilled
+      ? `Loaded "${picked.name}". Replace the {{…}} placeholders in the master resume ` +
+          "(ChatGPT setting), set the applicant, then Save — or Save as your own profile."
+      : `Loaded "${picked.name}". Press Save to use it.`,
+    unfilled ? "warn" : "dirty"
+  );
+});
+
+saveProfileAsEl.addEventListener("click", async () => {
+  const name = profileNameEl.value.trim();
+  if (!name) return;
+  const patch = readForm();
+  if (modelEl.value === CUSTOM_MODEL && !patch.model) {
+    showSavedProfilesStatus("Enter a model id, or pick one from the list.", "warn");
+    return;
+  }
+
+  saveProfileAsEl.disabled = true;
+  const reply = await send({ type: "SAVE_PROFILE_AS", name, profile: patch });
+  syncSavedProfileButtons();
+  if (!reply.ok) {
+    showSavedProfilesStatus(`Could not save: ${reply.error}`, "warn");
+    return;
+  }
+
+  savedProfile = reply.profile;
+  fillForm(savedProfile);
+  syncProfileButtons();
+  renderProfileList(reply.profiles, `saved:${reply.name}`);
+  noteProfileRegion(savedProfile);
+  showSavedProfilesStatus(
+    `${reply.replaced ? "Updated" : "Saved as"} "${reply.name}" — now the active profile.`,
+    "saved"
+  );
+});
+
+deleteSavedProfileEl.addEventListener("click", async () => {
+  const picked = selectedProfile();
+  if (!picked || picked.template) return;
+  deleteSavedProfileEl.disabled = true;
+  const reply = await send({ type: "DELETE_PROFILE", name: picked.name });
+  if (!reply.ok) {
+    syncSavedProfileButtons();
+    showSavedProfilesStatus(`Could not delete: ${reply.error}`, "warn");
+    return;
+  }
+  renderProfileList(reply.profiles);
+  // The active profile is a separate copy, so it keeps working.
+  showSavedProfilesStatus(`Deleted "${picked.name}". The active settings are unchanged.`, "saved");
 });
 
 // ---------------------------------------------------------------------------

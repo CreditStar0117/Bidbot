@@ -221,6 +221,13 @@
       margin-bottom: 0;
     }
 
+    /* Keywords the prompt asks the model to mark, in the summary and bullets.
+       Said here because the PDF renderer applies no browser defaults. */
+    strong,
+    b {
+      font-weight: 700;
+    }
+
     ul li::before {
       content: "";
       position: absolute;

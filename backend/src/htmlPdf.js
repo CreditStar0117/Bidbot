@@ -108,6 +108,15 @@ export function extractCss(html) {
 /* --- stylesheet ------------------------------------------------------------ */
 
 /**
+ * A selector aimed at generated content -- ::before, ::after, ::marker and the
+ * like. Nothing here draws those boxes (list bullets are drawn by the
+ * renderer itself), and read as the element they hang off, their background
+ * or colour lands on the real text: a caption's ::before square painted the
+ * whole heading in its colour.
+ */
+const PSEUDO_ELEMENT = /::[a-z-]+|:(?:before|after|first-line|first-letter)\b/i;
+
+/**
  * Parse rules into { selector parts, declarations, order }. `@media print` is
  * treated as applying, because a PDF is print; anything else is skipped.
  */
@@ -144,6 +153,7 @@ export function parseCss(css) {
         continue;
       }
       for (const selector of selectors.split(',')) {
+        if (PSEUDO_ELEMENT.test(selector)) continue;
         const parts = selector
           .trim()
           .split(/\s+/)
