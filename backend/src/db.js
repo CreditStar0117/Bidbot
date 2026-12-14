@@ -148,6 +148,21 @@ export class Store {
         created_at        TEXT NOT NULL
       );
 
+      -- BidBot's run history: one row per run, skip or miss, as the extension
+      -- recorded it. The entry itself is kept whole in data; the columns
+      -- beside it are what the list is sorted and labelled by.
+      CREATE TABLE IF NOT EXISTS runs (
+        id          TEXT PRIMARY KEY,
+        kind        TEXT NOT NULL,
+        plan_name   TEXT,
+        outcome     TEXT NOT NULL,
+        started_at  TEXT NOT NULL,
+        ended_at    TEXT,
+        data        TEXT NOT NULL,
+        received_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS runs_started ON runs (started_at DESC);
+
       CREATE INDEX IF NOT EXISTS records_status ON records (status);
       CREATE INDEX IF NOT EXISTS records_created ON records (created_at DESC);
     `);
@@ -571,6 +586,49 @@ export class Store {
       counts.total += Number(row.n);
     }
     return counts;
+  }
+
+  /* --- runs ---------------------------------------------------------------
+     BidBot's run history, as the extension sends it. */
+
+  /**
+   * Keep one run history entry. Sent again -- an outbox retried after a send
+   * whose answer was lost -- it replaces the copy already here.
+   */
+  saveRun(entry) {
+    const iso = (ms) => (Number.isFinite(Number(ms)) && ms ? new Date(Number(ms)).toISOString() : null);
+    this.db
+      .prepare(
+        `INSERT INTO runs (id, kind, plan_name, outcome, started_at, ended_at, data, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, plan_name = excluded.plan_name,
+           outcome = excluded.outcome, started_at = excluded.started_at, ended_at = excluded.ended_at,
+           data = excluded.data, received_at = excluded.received_at`,
+      )
+      .run(
+        String(entry.id),
+        String(entry.kind || 'plan'),
+        entry.planName ? String(entry.planName) : null,
+        String(entry.outcome || 'done'),
+        iso(entry.startedAt) || new Date().toISOString(),
+        iso(entry.endedAt),
+        JSON.stringify(entry),
+        new Date().toISOString(),
+      );
+    return this.getRun(entry.id);
+  }
+
+  getRun(id) {
+    const row = this.db.prepare('SELECT data FROM runs WHERE id = ?').get(String(id));
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  /** Newest first. */
+  listRuns({ limit = 200 } = {}) {
+    return this.db
+      .prepare('SELECT data FROM runs ORDER BY started_at DESC, received_at DESC LIMIT ?')
+      .all(Math.max(1, Math.min(Number(limit) || 200, 1000)))
+      .map((row) => JSON.parse(row.data));
   }
 
   /* --- users --------------------------------------------------------------

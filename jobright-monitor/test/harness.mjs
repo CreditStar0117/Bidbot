@@ -84,6 +84,7 @@ export function createChrome() {
     nextTabId: 100,
     nextWindowId: 10,
     notifications: [],
+    sidePanelOpens: [],
     broadcasts: [],
     executeScript: [],
     // tabId -> function(message, tab) answering what a content script would
@@ -227,6 +228,9 @@ export function createChrome() {
       async get(id) {
         return state.windows.get(id) || { id };
       },
+      async getLastFocused() {
+        return { id: 1, focused: true };
+      },
       async remove(id) {
         state.windows.delete(id);
         for (const t of [...state.tabs.values()]) if (t.windowId === id) await chrome.tabs.remove(t.id);
@@ -254,7 +258,9 @@ export function createChrome() {
     },
     sidePanel: {
       async setPanelBehavior() {},
-      async open() {}
+      async open(opts) {
+        state.sidePanelOpens.push(opts);
+      }
     }
   };
 

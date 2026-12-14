@@ -364,3 +364,56 @@ export function routeTitle(title, routing) {
   }
   return { profile: routing.fallback, rule: null };
 }
+
+// ---------------------------------------------------------------------------
+// Run history
+//
+// What a finished run comes to, added up over its (step, title) pairs, and the
+// one line a notification says about it: "Morning EU: 31 saved, 4 held, Hipo
+// and eJobs blocked". A slot skipped or missed says when and why instead.
+// ---------------------------------------------------------------------------
+
+export const RUN_COUNTS = [
+  "cards",
+  "accepted",
+  "duplicates",
+  "notRemote",
+  "generated",
+  "regenerated",
+  "saved",
+  "held",
+  "failed",
+  "retries",
+  "capped"
+];
+
+export function runTotals(entry) {
+  const totals = Object.fromEntries(RUN_COUNTS.map((k) => [k, 0]));
+  for (const pair of entry?.pairs || []) for (const k of RUN_COUNTS) totals[k] += Number(pair[k]) || 0;
+  return totals;
+}
+
+// "A", "A and B", "A, B and C".
+export const listText = (items) =>
+  items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+const hhmm = (ms) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+// `sourceName` turns a board's key into the name a person knows it by.
+export function runSummary(entry, sourceName = (key) => key) {
+  const name = entry?.planName || (entry?.kind === "attended" ? "Start" : "Run");
+  if (entry?.outcome === "skipped" || entry?.outcome === "missed") {
+    return `${name} ${entry.outcome}${entry.slot ? ` (${hhmm(entry.slot)})` : ""}: ${entry.reason}`;
+  }
+  const t = runTotals(entry);
+  const parts = [`${t.saved} saved`, `${t.held} held`];
+  const blocked = [...new Set((entry?.pairs || []).filter((p) => p.blocked).map((p) => sourceName(p.source)))];
+  if (blocked.length) parts.push(`${listText(blocked)} blocked`);
+  const capped = [...new Set((entry?.capReached || []).map((c) => c.applicant))];
+  if (capped.length) parts.push(`daily cap reached for ${listText(capped)}`);
+  const head = !entry?.outcome || entry.outcome === "done" ? name : `${name} ${entry.outcome}`;
+  return `${head}: ${parts.join(", ")}`;
+}

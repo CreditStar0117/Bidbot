@@ -404,6 +404,14 @@
           <button id="saveRouting" class="primary" type="button">Save routing</button>
         </div>
         <p id="routingStatus" class="hint" hidden></p>
+
+        <h3 class="form-section">Run history</h3>
+        <p class="hint">The last 60 runs — plans, their skipped or missed slots, and runs you started —
+          newest first. Open one for each step and title: what was found, written, saved, held or
+          failed, and why.</p>
+        <p id="runHistoryUnsent" class="hint warn" hidden></p>
+        <ul id="runHistory" class="run-history"></ul>
+        <p id="runHistoryEmpty" class="hint">No runs yet.</p>
       </section>
 
       <div class="controls form-actions" id="profileActions">

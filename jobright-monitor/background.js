@@ -879,6 +879,8 @@ const DETAIL_LOAD_TIMEOUT = 25000;
 const API_BASE = "http://localhost:4500";
 const CHECK_ENDPOINT = `${API_BASE}/get-item`;
 const SAVE_ENDPOINT = `${API_BASE}/save-data`;
+// Run history entries, for the dashboard's Runs view.
+const RUNS_ENDPOINT = `${API_BASE}/api/runs`;
 const SAVE_TIMEOUT_MS = 10000;
 
 const queue = [];
@@ -3233,7 +3235,13 @@ async function startPlan(planId, { slot = null, manual = false } = {}) {
     manual,
     pairs: pairs.map((p) => {
       const step = plan.steps[p.step];
-      return { step: p.step + 1, source: step.source, title: p.title, profile: step.route ? "route by title" : step.profile };
+      return {
+        step: p.step + 1,
+        source: step.source,
+        board: SOURCES[step.source]?.name || step.source,
+        title: p.title,
+        profile: step.route ? "route by title" : step.profile
+      };
     })
   });
 
@@ -3430,7 +3438,7 @@ async function openAttendedRun({ source, searchTitle }) {
   const profile = await getProfile();
   await openRecord({
     kind: "attended",
-    pairs: [{ step: null, source, title: searchTitle, profile: profile.applicant || "active profile" }]
+    pairs: [{ step: null, source, board: sourceOf({ source }).name, title: searchTitle, profile: profile.applicant || "active profile" }]
   });
 }
 
@@ -3485,7 +3493,7 @@ async function flushRecord() {
   await chrome.storage.session.set({ runRecord: recordCache ?? null });
 }
 
-const PAIR_COUNTS = ["cards", "accepted", "duplicates", "notRemote", "generated", "regenerated", "saved", "held", "failed", "retries", "capped"];
+const PAIR_COUNTS = Auto.RUN_COUNTS;
 const MAX_REASONS = 50;
 
 async function openRecord({ kind, planId = null, planName = null, slot = null, manual = false, pairs }) {
@@ -3620,14 +3628,102 @@ async function addHistoryEntry({ planId, planName, slot, outcome, reason }) {
 
 let historyQueue = Promise.resolve();
 
+// Every entry is kept here (the last 60), sent on to the collector for the
+// dashboard, and — for a plan's run, skip or miss — announced.
 function addHistory(entry) {
   historyQueue = historyQueue.then(async () => {
     const { history = [] } = await chrome.storage.local.get("history");
     history.unshift(entry);
     await chrome.storage.local.set({ history: history.slice(0, MAX_HISTORY) });
   }, () => {});
-  return historyQueue;
+  return historyQueue.then(async () => {
+    if (entry.kind === "plan") await notifyRun(entry);
+    await queueRun(entry);
+  });
 }
+
+// ---------------------------------------------------------------------------
+// History to the dashboard
+//
+// Each entry is POSTed to the collector's /api/runs. One that cannot be sent —
+// the backend is down — waits in an outbox and goes with the next entry that
+// can, oldest first. The outbox keeps the newest 100.
+// ---------------------------------------------------------------------------
+
+const MAX_OUTBOX = 100;
+let outboxChain = Promise.resolve();
+
+function queueRun(entry) {
+  outboxChain = outboxChain.then(async () => {
+    const { runOutbox = [] } = await chrome.storage.local.get("runOutbox");
+    runOutbox.push(entry);
+    await chrome.storage.local.set({ runOutbox: runOutbox.slice(-MAX_OUTBOX) });
+    await sendOutbox();
+  }).catch((err) => console.warn("[jobright] run history outbox:", err?.message || err));
+  return outboxChain;
+}
+
+async function sendOutbox() {
+  const { runOutbox = [] } = await chrome.storage.local.get("runOutbox");
+  let sent = 0;
+  for (const entry of runOutbox) {
+    try {
+      const { res } = await postJson(RUNS_ENDPOINT, { entry });
+      if (!res.ok) break;
+    } catch {
+      break; // not running: the rest wait for a later run
+    }
+    sent++;
+  }
+  if (sent) {
+    const { runOutbox: now = [] } = await chrome.storage.local.get("runOutbox");
+    await chrome.storage.local.set({ runOutbox: now.slice(sent) });
+  }
+  return sent;
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+//
+// A plan's run, skip or miss ends with one line: "Morning EU: 31 saved, 4
+// held, Hipo and eJobs blocked". Clicking it opens the panel on that entry.
+// ---------------------------------------------------------------------------
+
+const NOTIFY_ICON = "icons/bidbot-128.png";
+const RUN_NOTIFICATION = "run:";
+
+async function notifyRun(entry) {
+  try {
+    await chrome.notifications.create(`${RUN_NOTIFICATION}${entry.id}`, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL(NOTIFY_ICON),
+      title: "BidBot",
+      message: Auto.runSummary(entry, (key) => SOURCES[key]?.name || key),
+      priority: 0
+    });
+  } catch (err) {
+    console.warn("[jobright] could not show the run notification:", err?.message || err);
+  }
+}
+
+// The panel asks for this when it opens, and is told at once if it is open.
+async function showRun(id) {
+  await chrome.storage.session.set({ showRun: id });
+  broadcast({ type: "SHOW_RUN", id });
+  try {
+    const win = await chrome.windows.getLastFocused();
+    await chrome.sidePanel.open({ windowId: win.id });
+  } catch {
+    // No side panel to open from here: the panel's page in a tab instead.
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`sidepanel.html#run=${encodeURIComponent(id)}`) });
+  }
+}
+
+chrome.notifications?.onClicked.addListener((notificationId) => {
+  if (!notificationId.startsWith(RUN_NOTIFICATION)) return;
+  showRun(notificationId.slice(RUN_NOTIFICATION.length));
+  chrome.notifications.clear(notificationId).catch(() => {});
+});
 
 // ---------------------------------------------------------------------------
 // Schedule
@@ -3914,8 +4010,11 @@ async function handle(msg) {
       return saveRouting(msg.region, msg.routing);
 
     case "GET_HISTORY": {
-      const { history = [] } = await chrome.storage.local.get("history");
-      return { ok: true, history, current: await getRecord() };
+      const { history = [], runOutbox = [] } = await chrome.storage.local.get(["history", "runOutbox"]);
+      // The entry a clicked notification asked for, handed over once.
+      const { showRun: focus = null } = await chrome.storage.session.get("showRun");
+      if (focus && msg.take) await chrome.storage.session.remove("showRun");
+      return { ok: true, history, current: await getRecord(), focus, unsent: runOutbox.length };
     }
 
     // Manual mode's Generate. Runs the generate-and-save pass on typed input

@@ -493,6 +493,27 @@ The Automation tab and the Generate tab both show the **next start**.
   run's history entry, to its (step, title) pair and to the day. The
   Automation tab shows today's resumes per applicant and the day's tokens.
 
+### Run history and notifications
+
+Every run leaves an entry: a plan's run, a slot skipped or missed, and a run
+you started with **Start**. The last 60 are kept and listed under Settings →
+Automation → **Run history**, newest first, with the run still going at the
+top. Each opens to its (step, title) pairs — board, title and profile — with
+what each came to: cards, new, already applied, not remote, written, written
+again, saved, held, failed, retries and over the daily cap, the reason for
+every failure, hold, skip or block, and the OpenAI tokens the run used.
+
+Each entry is also sent to the collector's `/api/runs` and listed in the
+dashboard's **Runs** view, newest first, each opening to its steps. With the
+backend down the entry waits in the extension and is sent after the next run
+that finds it running; the Run history says how many are still waiting.
+
+A plan's run ends with a desktop notification of one line — "Morning EU: 31
+saved, 4 held, Hipo and eJobs blocked", with the daily cap when it was
+reached. A slot skipped or missed says so too ("Lunch skipped (13:30): a run
+was active"). Clicking it opens the panel on that entry. A run you start
+yourself is not announced: you are there.
+
 ## What a caught item shows
 
 Every row is a job the collector did **not** already have — duplicates are
@@ -992,6 +1013,7 @@ to `0` — it is the only place the threshold appears.
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
 | `automation.js`  | Bid plans, their schedule and title routing: the rules, with no `chrome.*` calls — imported by `background.js` and by the tests |
 | `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
+| `icons/bidbot-128.png` | The run notifications' icon |
 | `pagecheck.js`   | Loaded first in every board's tab: tells a challenge page or a sign-in wall from results, without touching the page |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |

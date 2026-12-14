@@ -1383,6 +1383,136 @@ async function loadAutomation() {
     return;
   }
   renderAutomation(reply);
+  await loadHistory();
+}
+
+// ---- run history ------------------------------------------------------------------
+//
+// Newest first, each run one closed line: when, what, how it ended, what it
+// saved. Opened, it lists every (step, title) with its counts and the reason
+// for each failure, hold, skip or block. A clicked notification opens the
+// panel on its entry.
+
+const runHistoryEl = $("runHistory");
+const runHistoryEmptyEl = $("runHistoryEmpty");
+const runHistoryUnsentEl = $("runHistoryUnsent");
+
+const COUNT_LABELS = [
+  ["cards", "cards"],
+  ["accepted", "new"],
+  ["duplicates", "already applied"],
+  ["notRemote", "not remote"],
+  ["generated", "written"],
+  ["regenerated", "written again"],
+  ["saved", "saved"],
+  ["held", "held"],
+  ["failed", "failed"],
+  ["retries", "retries"],
+  ["capped", "over the daily cap"]
+];
+
+const countsText = (counts) =>
+  COUNT_LABELS.filter(([k]) => counts[k]).map(([k, label]) => `${counts[k]} ${label}`).join(" · ");
+
+function runTotals(entry) {
+  const totals = Object.fromEntries(COUNT_LABELS.map(([k]) => [k, 0]));
+  for (const pair of entry.pairs || []) for (const [k] of COUNT_LABELS) totals[k] += pair[k] || 0;
+  return totals;
+}
+
+const runName = (entry) => entry.planName || (entry.kind === "attended" ? "Start" : "Run");
+const runKind = (entry) =>
+  entry.kind !== "plan" ? "started by you" : entry.manual ? "Run now" : entry.slot ? `slot ${formatWhen(entry.slot)}` : "plan";
+
+function pairItem(pair) {
+  const name = [pair.step ? `Step ${pair.step}` : null, sourceLabel(pair.source), pair.title ? `“${pair.title}”` : null]
+    .filter(Boolean)
+    .join(" · ");
+  const li = el("li", {}, el("span", { className: "run-pair-name", textContent: name }));
+  if (pair.profile) li.append(` — ${pair.profile}`);
+  li.append(el("div", { textContent: countsText(pair) || (pair.startedAt ? "nothing found" : "not run") }));
+  if (pair.tokens?.total) li.append(el("div", { textContent: `${pair.tokens.total.toLocaleString()} tokens` }));
+  for (const [flag, text] of [["blocked", "Blocked"], ["skipped", "Skipped"], ["note", "Note"]]) {
+    if (pair[flag]) li.append(el("div", { className: "run-pair-flag", textContent: `${text}: ${pair[flag]}` }));
+  }
+  if (pair.reasons?.length) {
+    li.append(
+      el(
+        "ul",
+        { className: "run-reasons" },
+        ...pair.reasons.map((r) =>
+          el("li", { textContent: `${r.kind}${r.title ? ` · ${r.title}` : ""}${r.company ? ` (${r.company})` : ""}: ${r.reason}` })
+        )
+      )
+    );
+  }
+  return li;
+}
+
+function historyItem(entry, focus) {
+  const totals = runTotals(entry);
+  const line = [`${totals.saved} saved`, `${totals.held} held`];
+  const blocked = (entry.pairs || []).filter((p) => p.blocked).map((p) => sourceLabel(p.source));
+  if (blocked.length) line.push(`${[...new Set(blocked)].join(", ")} blocked`);
+  if (entry.capReached?.length) line.push(`daily cap reached for ${entry.capReached.map((c) => c.applicant).join(", ")}`);
+  if (entry.outcome === "skipped" || entry.outcome === "missed") line.splice(0, line.length, entry.reason || "");
+
+  const summary = el(
+    "summary",
+    {},
+    el("span", { className: "run-when", textContent: `${formatWhen(entry.startedAt)} · ` }),
+    el("strong", { textContent: runName(entry) }),
+    " ",
+    el("span", { className: `run-outcome ${entry.outcome}`, textContent: entry.outcome }),
+    el("span", { className: "run-line", textContent: line.join(", ") })
+  );
+
+  const body = el("div", { className: "run-body" });
+  const ended = entry.endedAt ? ` – ${new Date(entry.endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "";
+  body.append(el("p", { textContent: `${runKind(entry)} · ${formatWhen(entry.startedAt)}${ended}` }));
+  if (entry.reason && entry.outcome !== "skipped" && entry.outcome !== "missed") body.append(el("p", { textContent: entry.reason }));
+  const all = countsText(totals);
+  if (all) body.append(el("p", { textContent: `In all: ${all}` }));
+  if (entry.tokens?.total) {
+    body.append(el("p", { textContent: `OpenAI tokens: ${entry.tokens.total.toLocaleString()} (${entry.tokens.prompt.toLocaleString()} in, ${entry.tokens.completion.toLocaleString()} out)` }));
+  }
+  for (const c of entry.capReached || []) {
+    body.append(el("p", { className: "run-pair-flag", textContent: `Daily cap of ${c.cap} reached for ${c.applicant} at ${formatWhen(c.at)}` }));
+  }
+  if (entry.pairs?.length) body.append(el("ul", { className: "run-pairs" }, ...entry.pairs.map(pairItem)));
+
+  const details = el("details", { open: entry.id === focus }, summary, body);
+  const li = el("li", { className: entry.id === focus ? "focus" : "" }, details);
+  li.dataset.id = entry.id;
+  return li;
+}
+
+let historyFocus = null;
+
+async function loadHistory() {
+  const reply = await send({ type: "GET_HISTORY", take: true });
+  if (!reply.ok) return;
+  if (reply.focus) historyFocus = reply.focus;
+  const entries = [...(reply.current ? [reply.current] : []), ...reply.history];
+  runHistoryEl.replaceChildren(...entries.map((e) => historyItem(e, historyFocus)));
+  runHistoryEmptyEl.hidden = entries.length > 0;
+  runHistoryUnsentEl.hidden = !reply.unsent;
+  runHistoryUnsentEl.textContent = reply.unsent
+    ? `${reply.unsent} ${reply.unsent === 1 ? "entry has" : "entries have"} not reached the dashboard yet — sent after the next run that finds the backend running.`
+    : "";
+  if (reply.focus) showHistoryEntry(reply.focus);
+}
+
+// Opens Settings → Automation on one entry.
+function showHistoryEntry(id) {
+  historyFocus = id;
+  const li = runHistoryEl.querySelector(`li[data-id="${CSS.escape(id)}"]`);
+  if (!li) return;
+  $("openSettings").click();
+  $("subtab-automation").click();
+  for (const other of runHistoryEl.children) other.classList.toggle("focus", other === li);
+  li.querySelector("details").open = true;
+  li.scrollIntoView({ block: "start" });
 }
 
 // ---- the plan editor --------------------------------------------------------
@@ -1699,6 +1829,10 @@ $("saveRouting").addEventListener("click", async () => {
 // A run ending changes what is running and what runs next.
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "RUN_ENDED") loadAutomation();
+  if (msg?.type === "SHOW_RUN") {
+    historyFocus = msg.id;
+    loadHistory();
+  }
   return false;
 });
 

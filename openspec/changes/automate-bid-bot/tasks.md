@@ -40,11 +40,11 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 
 ## 6. History and notifications (phase 2)
 
-- [ ] 6.1 History entries in the extension (last 60): plan, slot, per step and title counts with reasons, tokens; shown in the panel. Verify in the verify harness after a stubbed plan: the entry lists every step and title with counts.
-- [ ] 6.2 Backend `POST /api/runs` and `GET /api/runs` with a `runs` table; unsent entries retried after a later run. Verify: entries posted while the backend is down arrive after the next run.
-- [ ] 6.3 Dashboard Runs view. Verify in the dashboard: entries listed newest first with the step breakdown.
-- [ ] 6.4 `notifications` permission and a notification at the end of each unattended run (saved, held, blocked, cap), opening the entry when clicked. Verify with the harness's notification stub: the text for 31 saved, 4 held, Hipo and eJobs blocked is one line. Group 11 adds the application counts.
-- [ ] 6.5 README sections for safety, the gate, holds, history and notifications. Verify every control and file it names exists.
+- [x] 6.1 History entries in the extension (last 60): plan, slot, per step and title counts with reasons, tokens; shown in the panel. Verify in the verify harness after a stubbed plan: the entry lists every step and title with counts.
+- [x] 6.2 Backend `POST /api/runs` and `GET /api/runs` with a `runs` table; unsent entries retried after a later run. Verify: entries posted while the backend is down arrive after the next run.
+- [x] 6.3 Dashboard Runs view. Verify in the dashboard: entries listed newest first with the step breakdown.
+- [x] 6.4 `notifications` permission and a notification at the end of each unattended run (saved, held, blocked, cap), opening the entry when clicked. Verify with the harness's notification stub: the text for 31 saved, 4 held, Hipo and eJobs blocked is one line. Group 11 adds the application counts.
+- [x] 6.5 README sections for safety, the gate, holds, history and notifications. Verify every control and file it names exists.
 
 ## 7. Application data (phase 3)
 

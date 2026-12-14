@@ -63,6 +63,7 @@ const snapshot = () => ({
   users: store.listUsers().map(userJson),
   records: store.list({ limit: 0, order: 'asc' }),
   sheetSettings: store.getSheetSettings(),
+  runs: store.listRuns({ limit: 200 }),
 });
 
 const pushRecord = (record) => {
@@ -552,6 +553,27 @@ app.get('/api/health', (_req, res) =>
   res.json({ ok: true, dataRoot: config.dataRoot, uptimeSec: Math.round(process.uptime()) }));
 
 app.get('/api/state', (_req, res) => res.json(snapshot()));
+
+/**
+ * BidBot's run history.
+ *
+ *   POST /api/runs  { entry }   one entry as the extension recorded it
+ *   GET  /api/runs?limit=N      newest first
+ *
+ * An entry the extension could not send waits there and comes with a later
+ * one, so the same entry may arrive twice: it replaces the copy kept.
+ */
+app.post('/api/runs', (req, res) => {
+  const entry = req.body?.entry;
+  if (!entry || typeof entry !== 'object' || !entry.id || !Array.isArray(entry.pairs ?? [])) {
+    return res.status(400).json({ ok: false, error: 'entry with an id is required' });
+  }
+  const run = store.saveRun(entry);
+  broadcast('run', { run });
+  return res.json({ ok: true, id: run.id });
+});
+
+app.get('/api/runs', (req, res) => res.json({ ok: true, runs: store.listRuns({ limit: req.query.limit }) }));
 
 app.get('/api/records', (req, res) => {
   // `limit=0` or `limit=all` is the whole log; anything else caps at that many.
