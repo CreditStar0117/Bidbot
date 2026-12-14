@@ -145,6 +145,24 @@ Within a wave, 7.2's counts set the order.
   - the already-applied pages, which a site shows only after an application. Neither site's is known yet;
   - a real submission, which none of these checks makes.
 - [ ] 10.2 Ashby, Workable and SmartRecruiters.
+
+  Built: `apply-ashby.js` and `apply-workable.js`, loaded on their hosts. Ashby and Workable now start automatic. The live forms also led to engine fixes that every site gets:
+  - a fieldset's heading label, and a label that points at no input, are read as the question;
+  - a radio drawn over a hidden one is read from the ARIA radio around it;
+  - a file question drops "Choose file";
+  - a Submit held disabled for a moment is waited for.
+
+  The answer engine now matches lengths of time ("30 days" picks "1 month"). When the profile's value fits no option, it uses the person's stored answer. It no longer reads "open-source" as a question about where the job was found.
+
+  Verified:
+  - On the saved pages (`test/adapters.test.mjs`): each form is read with its adapter, text fields and the resume are kept, submit is pressed once, and the closed pages are recognised. Ashby's autofill box is left alone and its checkbox groups are one question each.
+  - On the live forms (`test/live-ats.mjs`), with nothing submitted or sent: every answered field is kept and the final check passes on Ashby's own form and Workable's (Hugging Face). Also on two more Ashby forms (Supabase, Cohere: phone, location) and one more Workable form (Blueground). The closed postings are recognised live too.
+
+  Still open:
+  - SmartRecruiters. Its form is behind a DataDome check, shown to the headless browser and to the person's own browser driven for the tests, so it has been neither saved nor tried. It has no adapter and stays supervised.
+  - The confirmations show only after a real application. The test pages for them are built from each site's own page code and words: Ashby's success box, and Workable's "Your application has been submitted successfully."
+  - Already-applied pages. Neither site's page code has an already-applied notice, so a second application is the site's own decision. Not seen.
+  - A real submission, which none of these checks makes.
 - [ ] 10.3 Wave 2: Teamtailor, Recruitee, Personio, BambooHR, Breezy and JOIN.
 - [ ] 10.4 Wave 3: board-native apply on eJobs, BestJobs, Hipo, DevJob.ro and Dice, and on Jobright and Himalayas where they have their own flow, including each one's sign-in detection.
 - [ ] 10.5 Wave 4: Workday, iCIMS, Oracle/Taleo and SuccessFactors. The person signs in once, the session is reused, and Workday's multi-step forms are walked. Also verify on a fixture tenant: after the sign-in page turns into the form, the job continues without a second Needs-you entry.

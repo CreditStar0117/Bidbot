@@ -5,7 +5,11 @@
        and only while it has had a focus event (Lever, Greenhouse);
      - a file box replaced by the upload: a progress bar, then the file's name
        (Greenhouse);
-     - a "Country" dial-code combobox beside the phone (Greenhouse). -->
+     - a "Country" dial-code combobox beside the phone (Greenhouse);
+     - YES/NO radios drawn over hidden native ones: the choice is kept on the
+       ARIA radio around each, and the native ones are unticked again as the
+       page redraws (Workable);
+     - a Submit button held disabled for a moment (Workable). -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -41,6 +45,12 @@
         <label for="phone">Phone</label>
         <input id="phone" type="tel">
       </div>
+    </fieldset>
+
+    <fieldset role="radiogroup" aria-labelledby="eligible-label">
+      <span id="eligible-label">Are you eligible to work in the EU?</span>
+      <div role="radio" aria-checked="false"><label><input type="radio" name="eligible" value="true" aria-hidden="true" tabindex="-1"><span>YES</span></label></div>
+      <div role="radio" aria-checked="false"><label><input type="radio" name="eligible" value="false" aria-hidden="true" tabindex="-1"><span>NO</span></label></div>
     </fieldset>
 
     <button type="submit">Submit application</button>
@@ -90,6 +100,21 @@
       setTimeout(() => box.firstChild.setAttribute("aria-valuenow", "60"), 200);
       setTimeout(() => { box.innerHTML = ""; const p = document.createElement("p"); p.textContent = file.name; box.appendChild(p); box.insertAdjacentHTML("beforeend", '<button type="button">Remove file</button>'); __chosen.file = file.name; }, 500);
     });
+
+    // The YES/NO radios: the choice lives on the ARIA radios; each redraw
+    // leaves the native ones unticked.
+    const radios = [...document.querySelectorAll('[name="eligible"]')];
+    for (const input of radios) {
+      input.addEventListener("change", () => {
+        __chosen.eligible = input.value;
+        setTimeout(() => {
+          for (const r of radios) {
+            r.closest('[role="radio"]').setAttribute("aria-checked", String(r.value === __chosen.eligible));
+            r.checked = false;
+          }
+        }, 20);
+      });
+    }
 
     // The dial-code combobox.
     const country = document.getElementById("country");
