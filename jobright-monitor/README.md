@@ -560,11 +560,13 @@ Each application site has one mode, shown and changed under **Sites** in the
 Job bid tab:
 
 - **Automatic**: submits once the final check passes. The default for a site
-  with an adapter (see *Adding an adapter*).
+  with an adapter: **Greenhouse** (job-boards.greenhouse.io,
+  boards.greenhouse.io, their EU hosts, and their forms embedded in an
+  employer's page) and **Lever** (jobs.lever.co, jobs.eu.lever.co). To watch
+  the first few, set them to Supervised under **Sites**.
 - **Supervised**: fills to the last step, then waits under **Waiting for
   approval**. **Approve** brings the tab forward and BidBot presses submit.
-  The default for every other site. **No adapter ships yet, so every site
-  starts supervised.**
+  The default for every other site.
 - **Assist**: fills and stops; you submit, then press **Mark applied**.
 
 The **final check** runs on the last step, before anything is pressed: every
@@ -641,6 +643,19 @@ The engine fills any form on its own; an adapter tells it only what it cannot
 guess for one site, and lets that site start automatic. An adapter ships only
 when the site's saved pages pass.
 
+Two ship: `apply-greenhouse.js` (a closed posting sends you back to the board
+with `?error=true`; the confirmation page) and `apply-lever.js` (Current
+location must be one of Lever's suggestions; the confirmation page). The rest
+of those forms — React-Select dropdowns, the country code beside the phone,
+the location box, uploads that replace their file box — the engine handles by
+itself.
+
+A saved page has no scripts, so its widgets do not work offline. `node
+test/live-ats.mjs [url …]` fills live forms with a made-up applicant and
+reports every field and the final check. It never submits: every request but
+a GET is failed, and an upload to the site's storage is answered on this
+machine, so the file never leaves it.
+
 Pages already saved from real sites, with scripts and personal details
 removed, are in `test/fixtures/apply/`: one posting per board under
 `postings/`, Greenhouse's and Lever's form, confirmation and closed pages, and
@@ -662,7 +677,8 @@ it came from. `test/saved-pages.test.mjs` runs on them.
 5. Add a test that walks the saved pages: every field filled and kept, the
    right files uploaded, the final check passed, submit pressed and the
    confirmation recognised, and the already-applied and closed pages
-   recognised.
+   recognised (see `test/adapters.test.mjs`). Check the live form with
+   `test/live-ats.mjs`.
 
 ## What a caught item shows
 
@@ -1170,7 +1186,8 @@ to `0` — it is the only place the threshold appears.
 | `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
 | `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
-| `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
+| `apply-greenhouse.js`, `apply-lever.js` | The site adapters, loaded after the kit on Greenhouse's and Lever's hosts: what only that site knows (its closed and confirmation pages; Lever's location box) |
+| `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`). `test/live-ats.mjs` checks the adapters on live forms, by hand, without submitting |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
 | `sidepanel.js`   | Live rendering |

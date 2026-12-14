@@ -52,11 +52,18 @@ const MAX_HELD = 200;
 const MAX_GENERATED = 500;
 const ASK_TIMEOUT_MS = 45 * 1000;
 
-// Site adapters (task group 10). An adapter ships only once its saved pages
-// pass under test/fixtures/apply/<site>/; none has yet, so every host is
-// filled by the engine alone, in supervised mode.
-//   { name, hosts: ["boards.greenhouse.io", …], file: "apply-greenhouse.js" }
-export const ADAPTERS = [];
+// Site adapters (task group 10): a site with one starts automatic; every
+// other host is filled by the engine alone, in supervised mode. Each is put
+// into the frames BidBot injects the kit into, and the manifest loads it on
+// its hosts after the kit.
+export const ADAPTERS = [
+  {
+    name: "greenhouse",
+    hosts: ["job-boards.greenhouse.io", "boards.greenhouse.io", "job-boards.eu.greenhouse.io", "boards.eu.greenhouse.io"],
+    file: "apply-greenhouse.js"
+  },
+  { name: "lever", hosts: ["jobs.lever.co", "jobs.eu.lever.co"], file: "apply-lever.js" }
+];
 
 export const adapterFor = (host) =>
   ADAPTERS.find((a) => a.hosts.some((h) => host === h || host?.endsWith(`.${h}`))) || null;

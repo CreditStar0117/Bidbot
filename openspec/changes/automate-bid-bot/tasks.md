@@ -134,16 +134,23 @@ Within a wave, 7.2's counts set the order.
 
 - [ ] 10.1 Greenhouse (boards, job-boards, embeds) and Lever.
 
-  Saved so far: Greenhouse's and Lever's form, confirmation and closed pages. Still needed:
-  - the already-applied pages, which a site shows only after an application;
-  - Greenhouse's dropdowns and phone widget, which need the live page.
+  Built: `apply-greenhouse.js` and `apply-lever.js`, loaded on their hosts. Greenhouse and Lever now start automatic.
+
+  Verified:
+  - On the saved pages (`test/adapters.test.mjs`): each form is read with its adapter, submit is pressed once and the confirmation is recognised, and the closed pages are recognised.
+  - On the live forms (`test/live-ats.mjs`: Greenhouse's form and its embed, and Lever's form), with nothing submitted or sent: every answered field is kept, both files are uploaded, and the final check passes. Greenhouse's uploads were answered locally.
+  - The older boards.greenhouse.io now redirects to job-boards.greenhouse.io.
+
+  Still open:
+  - the already-applied pages, which a site shows only after an application. Neither site's is known yet;
+  - a real submission, which none of these checks makes.
 - [ ] 10.2 Ashby, Workable and SmartRecruiters.
 - [ ] 10.3 Wave 2: Teamtailor, Recruitee, Personio, BambooHR, Breezy and JOIN.
 - [ ] 10.4 Wave 3: board-native apply on eJobs, BestJobs, Hipo, DevJob.ro and Dice, and on Jobright and Himalayas where they have their own flow, including each one's sign-in detection.
 - [ ] 10.5 Wave 4: Workday, iCIMS, Oracle/Taleo and SuccessFactors. The person signs in once, the session is reused, and Workday's multi-step forms are walked. Also verify on a fixture tenant: after the sign-in page turns into the form, the job continues without a second Needs-you entry.
 - [x] 10.6 The engine alone on a host with no adapter. Verify on two fixture forms from sites without an adapter: filled, waiting for Approve, never submitted on its own.
 
-  Verified in `test/saved-pages.test.mjs` on two saved forms: Vistulo's own form and a Lever form (Lever has no adapter yet).
+  Verified in `test/saved-pages.test.mjs` on two saved forms: Vistulo's own form, and a Lever form. Lever had no adapter then; it has one since (10.1), and the test still runs without it.
 
 ## 11. Submission, queue, receipts and views (phase 3)
 

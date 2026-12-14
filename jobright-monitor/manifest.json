@@ -31,6 +31,7 @@
     "https://firstengineer.work/*",
     "https://www.firstengineer.work/*",
     "https://boards.greenhouse.io/*",
+    "https://boards.eu.greenhouse.io/*",
     "https://job-boards.eu.greenhouse.io/*",
     "https://jobs.lever.co/*",
     "https://jobs.eu.lever.co/*",
@@ -60,9 +61,21 @@
       "matches": [
         "https://boards.greenhouse.io/*",
         "https://job-boards.greenhouse.io/*",
-        "https://job-boards.eu.greenhouse.io/*",
-        "https://jobs.lever.co/*",
-        "https://jobs.eu.lever.co/*",
+        "https://boards.eu.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*"
+      ],
+      "js": ["pagecheck.js", "content-apply-kit.js", "apply-greenhouse.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*"],
+      "js": ["pagecheck.js", "content-apply-kit.js", "apply-lever.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
         "https://jobs.ashbyhq.com/*",
         "https://apply.workable.com/*",
         "https://jobs.smartrecruiters.com/*",

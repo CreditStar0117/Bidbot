@@ -123,8 +123,10 @@ export async function startBrowser({ routes = {}, port = 9334 } = {}) {
     const waiting = new Map();
     const problems = [];
     const loaded = [];
+    const listeners = new Map(); // CDP event -> [fn]
     ws.addEventListener("message", (e) => {
       const m = JSON.parse(e.data);
+      if (m.method) for (const fn of listeners.get(m.method) || []) fn(m.params);
       if (m.id && waiting.has(m.id)) {
         waiting.get(m.id)(m);
         waiting.delete(m.id);
@@ -152,6 +154,11 @@ export async function startBrowser({ routes = {}, port = 9334 } = {}) {
     const page = {
       problems,
       cdp,
+      // A CDP event's handler, e.g. Fetch.requestPaused once Fetch is enabled.
+      on(method, fn) {
+        if (!listeners.has(method)) listeners.set(method, []);
+        listeners.get(method).push(fn);
+      },
       async goto(to) {
         page.world = null;
         const done = new Promise((r) => loaded.push(r));
