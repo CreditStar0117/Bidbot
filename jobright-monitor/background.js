@@ -12,6 +12,7 @@ import "./workplace.js";
 import * as Auto from "./automation.js";
 import * as Quality from "./quality.js";
 import * as Applicant from "./applicant.js";
+import * as Applying from "./applying.js";
 
 const ORIGINS = ["https://jobright.ai", "https://www.jobright.ai"];
 const TARGET = `${ORIGINS[0]}/jobs/recommend`;
@@ -551,11 +552,12 @@ async function getProfile() {
   return withDefaults(profile);
 }
 
-// The defaults under what is stored. The one object-valued field is copied, so
-// a change to one profile's site modes can never reach the defaults' object.
+// The defaults under what is stored.
 function withDefaults(profile) {
   const out = { ...PROFILE_DEFAULTS, ...(profile || {}) };
-  out.siteModes = { ...(out.siteModes || {}) };
+  // Site modes were once kept per profile; they are the application queue's
+  // now, one per site for every profile.
+  delete out.siteModes;
   return out;
 }
 
@@ -1377,7 +1379,11 @@ async function getUsageDays() {
   return usageDays;
 }
 
-const dayIn = (days, key = dayKey()) => (days[key] ??= { resumes: {}, tokens: emptyTokens() });
+const dayIn = (days, key = dayKey()) => {
+  const day = (days[key] ??= { resumes: {}, tokens: emptyTokens() });
+  day.applications ??= {};
+  return day;
+};
 
 // Read, change and write one at a time: the queue and Manual mode can both
 // finish a resume at the same moment.
@@ -1434,6 +1440,18 @@ async function countTokens(usage, job = null) {
   const t = tokensOf(usage);
   await updateToday((day) => addTokens(day.tokens, t));
   if (job) await noteTokens(job, t);
+}
+
+// Applications submitted today, per applicant: the application cap's count.
+async function applicationsToday(applicant) {
+  return (await usageToday()).applications[String(applicant || "").trim() || "(no applicant)"] || 0;
+}
+
+async function countApplication(applicant) {
+  const who = String(applicant || "").trim() || "(no applicant)";
+  await updateToday((day) => {
+    day.applications[who] = (day.applications[who] || 0) + 1;
+  });
 }
 
 async function countResume(profile) {
@@ -1625,6 +1643,13 @@ async function drain() {
 
       // The run's history: saved, or why not.
       if (detail.save?.ok) await noteApplyHost(job, detail.apply);
+      // A plan step with Apply on: the saved job joins the application
+      // queue, or its held list while the record waits for review.
+      if (detail.save?.ok && job.apply && job.runId && planOn(await getPlanRun())) {
+        const profile = await profileForJob(job);
+        const queued = await applier.enqueue(job, detail, { applicant: profile?.applicant || "" });
+        if (queued.ok) detail.application = { id: queued.id, held: !!queued.held };
+      }
       if (detail.save?.ok && detail.resume?.hold) await note(job, "held", detail.resume.hold.join("; "));
       else if (detail.save?.ok) await note(job, "saved");
       else if (!detail.ok) await note(job, "failed", detail.error || "the posting could not be read");
@@ -2720,6 +2745,67 @@ const isNetworkError = (err) =>
 
 const TEST_MESSAGE =
   "Hello, GPT. can you receive this message? if you received data, reply OK or not reply NOT";
+// ---------------------------------------------------------------------------
+// An open question on an application form ("Why do you want to join us?"),
+// answered from the job description and the two resumes (design decision 12).
+// The request carries no applicant detail and no stored answer: only the
+// question, the posting, the tailored resume, the master resume and the
+// field's length limit.
+// ---------------------------------------------------------------------------
+
+const ANSWER_TIMEOUT_MS = 60000;
+
+async function generateAnswer(profile, { question, limit, description, tailored, master }, job = null) {
+  if (!profile?.apiKey) return { ok: false, error: "no API key set" };
+  const max = Math.max(50, Math.min(Number(limit) || 1500, 4000));
+  const messages = [
+    {
+      role: "system",
+      content: [
+        "You write the candidate's answer to one question on a job application form.",
+        "Use only facts found in the resumes and the job description below; claim nothing else.",
+        `Plain text in the first person, no greeting or sign-off, at most ${max} characters.`
+      ].join(" ")
+    },
+    {
+      role: "user",
+      content: [
+        `Question: ${question}`,
+        `Length limit: ${max} characters`,
+        "",
+        "Job description:",
+        String(description || "").slice(0, 12000),
+        "",
+        "Tailored resume:",
+        String(tailored || "").slice(0, 12000),
+        "",
+        "Master resume:",
+        String(master || "").slice(0, 12000)
+      ].join("\n")
+    }
+  ];
+  try {
+    const res = await fetch(OPENAI_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${profile.apiKey}` },
+      body: JSON.stringify({ model: profile.model, messages }),
+      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS)
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status} — ${data?.error?.message || res.statusText}` };
+    await countTokens(data?.usage, job?.runId ? { runId: job.runId, pair: job.pair } : null);
+    const text = String(data?.choices?.[0]?.message?.content || "").trim();
+    return text ? { ok: true, text } : { ok: false, error: "the answer came back empty" };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
 const TEST_TIMEOUT_MS = 20000;
 
 async function testConnection(apiKey, model) {
@@ -2814,8 +2900,10 @@ async function saveJob(job, detail, signal, profile) {
     if (res.status === 409 && data?.duplicate) {
       return { ok: false, duplicate: true, status: res.status, error: data.error };
     }
+    // The record's id, and whether it waits for review: the application
+    // queue needs both.
     return res.ok
-      ? { ok: true, status: res.status }
+      ? { ok: true, status: res.status, id: data?.id ?? null, recordStatus: data?.status || (res.status === 202 ? "pending" : null) }
       : { ok: false, status: res.status, error: `HTTP ${res.status} ${res.statusText}` };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
@@ -3031,6 +3119,8 @@ const AUTOMATION_DEFAULTS = {
   graceMinutes: Auto.DEFAULT_GRACE_MINUTES,
   // Resumes written per applicant per local day, at most.
   resumeCap: DEFAULT_RESUME_CAP,
+  // Applications submitted per applicant per local day, at most.
+  applyCap: Applying.DEFAULT_APPLY_CAP,
   // Routing by region: { EU: { rules: [{ words, profile }], fallback } }.
   routing: {}
 };
@@ -3047,6 +3137,8 @@ async function setAutomation(patch) {
   next.graceMinutes = Number.isFinite(grace) && grace >= 0 && grace <= 24 * 60 ? grace : Auto.DEFAULT_GRACE_MINUTES;
   const cap = Math.trunc(Number(next.resumeCap));
   next.resumeCap = Number.isFinite(cap) && cap >= 1 && cap <= 10000 ? cap : DEFAULT_RESUME_CAP;
+  const applyCap = Math.trunc(Number(next.applyCap));
+  next.applyCap = Number.isFinite(applyCap) && applyCap >= 1 && applyCap <= 1000 ? applyCap : Applying.DEFAULT_APPLY_CAP;
   await chrome.storage.local.set({ automation: next });
   await armSchedule();
   return next;
@@ -3115,7 +3207,7 @@ async function saveRouting(region, input) {
 }
 
 const pickAutomation = (patch) =>
-  Object.fromEntries(["paused", "graceMinutes", "resumeCap"].filter((k) => patch?.[k] !== undefined).map((k) => [k, patch[k]]));
+  Object.fromEntries(["paused", "graceMinutes", "resumeCap", "applyCap"].filter((k) => patch?.[k] !== undefined).map((k) => [k, patch[k]]));
 
 // Everything the Automation tab shows, in one answer.
 async function automationState() {
@@ -3129,6 +3221,7 @@ async function automationState() {
     paused: automation.paused,
     graceMinutes: automation.graceMinutes,
     resumeCap: automation.resumeCap,
+    applyCap: automation.applyCap,
     today: await usageToday(),
     nextStart: await nextScheduledStart(),
     running: planOn(run)
@@ -3382,6 +3475,15 @@ async function pumpOnce() {
   }
 
   if (next >= run.pairs.length) {
+    // Its pairs are done; the plan ends once its applications are too.
+    if (await applier.owes(run.recordId)) {
+      if (!run.applying) {
+        run.applying = true;
+        run.index = run.pairs.length;
+        await setPlanRun(run);
+      }
+      return;
+    }
     await finishPlan(run, "done");
     return;
   }
@@ -3566,6 +3668,10 @@ async function openRecord({ kind, planId = null, planName = null, slot = null, m
     capReached: [],
     // Saved jobs by the host they apply on: { host: n }.
     applyHosts: {},
+    // Each application's latest outcome: [{ id, title, company, host, outcome, reason }].
+    applications: [],
+    // Applicants whose daily application cap was reached during the run.
+    applyCapReached: [],
     pairs: pairs.map((p) => ({
       ...p,
       ...Object.fromEntries(PAIR_COUNTS.map((k) => [k, 0])),
@@ -3613,6 +3719,39 @@ async function noteApplyHost(job, apply) {
     pair.applyHosts[host] = (pair.applyHosts[host] || 0) + 1;
   }
   await saveRecord();
+}
+
+// An application's outcome, kept in the run's entry under its job: the
+// entry lists each one, and its notification counts them.
+async function noteApplication(job, outcome, reason = null) {
+  const record = await getRecord();
+  if (!record || !job?.runId || job.runId !== record.id) return;
+  record.applications ??= [];
+  const entry = {
+    id: job.id,
+    title: job.title || null,
+    company: job.company || null,
+    host: job.host || Auto.hostOf(job.href) || null,
+    pair: job.pair ?? null,
+    outcome,
+    reason: reason ? String(reason).slice(0, 300) : null
+  };
+  const i = record.applications.findIndex((a) => a.id === job.id);
+  if (i === -1) record.applications.push(entry);
+  else record.applications[i] = entry;
+  record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+async function noteApplyCap(job, cap) {
+  const record = await getRecord();
+  if (!record || !job?.runId || job.runId !== record.id) return;
+  record.applyCapReached ??= [];
+  const applicant = job.applicant || "(no applicant)";
+  if (!record.applyCapReached.some((c) => c.applicant === applicant)) {
+    record.applyCapReached.push({ applicant, cap, at: Date.now() });
+    await saveRecord();
+  }
 }
 
 // One answer's tokens, against the run and the job's pair.
@@ -3789,7 +3928,25 @@ async function showRun(id) {
   }
 }
 
+// The Job bid pane, for an applying notification: a sign-in to make, a site
+// the breaker switched to supervised.
+async function showApplying() {
+  await chrome.storage.session.set({ showPane: "bid" });
+  broadcast({ type: "SHOW_PANE", pane: "bid" });
+  try {
+    const win = await chrome.windows.getLastFocused();
+    await chrome.sidePanel.open({ windowId: win.id });
+  } catch {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("sidepanel.html#pane=bid") });
+  }
+}
+
 chrome.notifications?.onClicked.addListener((notificationId) => {
+  if (notificationId.startsWith("apply-")) {
+    showApplying();
+    chrome.notifications.clear(notificationId).catch(() => {});
+    return;
+  }
   if (!notificationId.startsWith(RUN_NOTIFICATION)) return;
   showRun(notificationId.slice(RUN_NOTIFICATION.length));
   chrome.notifications.clear(notificationId).catch(() => {});
@@ -4137,10 +4294,112 @@ async function handle(msg) {
       return { ok: true };
     }
 
+    // ---- the application queue (the Job bid pane) ----
+    case "APPLY_STATE":
+      return { ok: true, ...(await applier.snapshot()), today: await usageToday(), saved: await savedForApplying() };
+
+    // Apply by hand: a saved job from the list, on the same queue.
+    case "APPLY_JOB": {
+      const { jobs = [] } = await chrome.storage.local.get("jobs");
+      const job = jobs.find((j) => j.key === msg.key);
+      if (!job) return { ok: false, error: "no such job in the list" };
+      if (!job.detail?.save?.ok) return { ok: false, error: "the job has not been saved" };
+      const profile = await profileForJob(job);
+      return applier.enqueue(job, job.detail, { manual: true, applicant: profile?.applicant || "" });
+    }
+
+    case "APPLY_CONTINUE":
+      return applier.proceed(msg.id, { answers: msg.answers || [], remember: msg.remember !== false });
+
+    case "APPLY_APPROVE":
+      return applier.approve(msg.id);
+
+    case "APPLY_MARK":
+      return applier.markApplied(msg.id);
+
+    case "APPLY_DISMISS":
+      return applier.dismiss(msg.id);
+
+    case "APPLY_OPEN":
+      return applier.openJob(msg.id);
+
+    case "APPLY_SITE_MODE":
+      return applier.setSiteMode(msg.host, msg.mode);
+
     default:
       return { ok: false, error: `unknown message type: ${msg?.type}` };
   }
 }
+
+// Saved jobs in the list the Job bid pane can apply to by hand.
+async function savedForApplying() {
+  const { jobs = [] } = await chrome.storage.local.get("jobs");
+  return jobs
+    .filter((j) => j.detail?.save?.ok && j.detail.save.id)
+    .map((j) => ({
+      key: j.key,
+      title: j.title,
+      company: j.company,
+      href: j.href,
+      recordId: j.detail.save.id,
+      host: j.detail.apply?.host || Auto.hostOf(j.href),
+      kind: j.detail.apply?.kind || null
+    }));
+}
+
+// ---------------------------------------------------------------------------
+// The application queue (applying.js), with what it needs from here.
+// ---------------------------------------------------------------------------
+
+// An answer the person typed in Needs you, kept as a stored answer on the
+// profile the job was applied with.
+async function storeAnswer(profileName, question, answer) {
+  if (profileName) {
+    const saved = await getSavedProfiles();
+    if (Object.hasOwn(saved, profileName)) {
+      saved[profileName] = { ...saved[profileName], storedAnswers: Applicant.addAnswer(saved[profileName].storedAnswers || "", question, answer) };
+      await chrome.storage.local.set({ savedProfiles: saved });
+      return;
+    }
+  }
+  const active = await getProfile();
+  await chrome.storage.local.set({ profile: { ...active, storedAnswers: Applicant.addAnswer(active.storedAnswers || "", question, answer) } });
+}
+
+async function notifyApplying(id, message) {
+  try {
+    await chrome.notifications.create(id, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL(NOTIFY_ICON),
+      title: "BidBot",
+      message,
+      priority: 1
+    });
+  } catch (err) {
+    console.warn("[jobright] could not show the applying notification:", err?.message || err);
+  }
+}
+
+const applier = Applying.createApplier({
+  apiBase: API_BASE,
+  broadcast,
+  holdWorker,
+  notify: notifyApplying,
+  applicationProfile,
+  storeAnswer,
+  generateAnswer,
+  applyCap: async () => (await getAutomation()).applyCap,
+  applicationsToday,
+  countApplication,
+  noteApplication,
+  noteApplyCap,
+  pumpPlan: () => pumpPlan(),
+  log: (...a) => console.log("[jobright] apply:", ...a)
+});
+
+// What the last worker left: jobs mid-fill start again; a job whose submit
+// was pressed is never pressed again.
+applier.resume().catch((err) => console.warn("[jobright] apply: could not resume:", err?.message || err));
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "JOB_FOUND") {

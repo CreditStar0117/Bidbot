@@ -393,6 +393,20 @@ export function runTotals(entry) {
   return totals;
 }
 
+// A run's applications by their latest outcome.
+export function applicationTotals(entry) {
+  const list = entry?.applications || [];
+  const n = (outcome) => list.filter((a) => a.outcome === outcome).length;
+  return {
+    total: list.length,
+    applied: n("confirmed"),
+    needsYou: n("needs-you"),
+    waiting: n("waiting-approval"),
+    already: n("already-applied"),
+    closed: n("closed")
+  };
+}
+
 // "A", "A and B", "A, B and C".
 export const listText = (items) =>
   items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
@@ -410,10 +424,17 @@ export function runSummary(entry, sourceName = (key) => key) {
   }
   const t = runTotals(entry);
   const parts = [`${t.saved} saved`, `${t.held} held`];
+  const a = applicationTotals(entry);
+  if (a.total) {
+    parts.push(`${a.applied} applied`, `${a.needsYou} need you`);
+    if (a.waiting) parts.push(`${a.waiting} waiting for approval`);
+  }
   const blocked = [...new Set((entry?.pairs || []).filter((p) => p.blocked).map((p) => sourceName(p.source)))];
   if (blocked.length) parts.push(`${listText(blocked)} blocked`);
   const capped = [...new Set((entry?.capReached || []).map((c) => c.applicant))];
   if (capped.length) parts.push(`daily cap reached for ${listText(capped)}`);
+  const applyCapped = [...new Set((entry?.applyCapReached || []).map((c) => c.applicant))];
+  if (applyCapped.length) parts.push(`application cap reached for ${listText(applyCapped)}`);
   const head = !entry?.outcome || entry.outcome === "done" ? name : `${name} ${entry.outcome}`;
   return `${head}: ${parts.join(", ")}`;
 }

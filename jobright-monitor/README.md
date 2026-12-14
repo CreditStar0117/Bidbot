@@ -514,6 +514,148 @@ reached. A slot skipped or missed says so too ("Lunch skipped (13:30): a run
 was active"). Clicking it opens the panel on that entry. A run you start
 yourself is not announced: you are there.
 
+## Applying
+
+A plan step with **Apply to the jobs it saves** on hands every job it saves to
+the application queue. For each one BidBot finds the application form, fills
+it from the profile, uploads the job's resume and cover letter, and submits it
+according to the site's mode. The **Job bid** tab shows all of it. A job saved
+another way can be applied to by hand: **Apply** beside it under **Saved jobs**.
+
+### Before the first application
+
+Settings → **Applying** holds, for each profile (saved with it like the rest):
+
+- **Applicant details**: name, email, phone with its dial code, address,
+  LinkedIn, GitHub and portfolio, notice period, earliest start, salary
+  expectation, relocation, work mode, where you may work and where you need
+  sponsorship, languages, and the voluntary diversity questions ("Prefer not
+  to say" picks the form's own option for it).
+- **Stored answers**: the questions you have answered, each a `Q:` line and
+  an `A:` line. A question asked the same way again is answered from here.
+  The first time, **Four common questions first** asks how you heard about
+  jobs, relocation, work mode and start date; **Save answers** or **Skip**.
+- **Preferences**: whether ChatGPT may answer open questions ("Why do you want
+  to join us?"), and whether to tick the attestation, marketing emails and
+  talent pools for you. The consent to process the application is always
+  given; the other boxes stay off unless ticked here.
+- **Other sites**: the common application sites (Greenhouse, Lever, Ashby,
+  Workable, SmartRecruiters, Teamtailor, Recruitee, Personio, BambooHR,
+  Breezy, JOIN) can be filled from the start. **Allow filling on other sites**
+  asks Chrome once for access to every site, so an employer's own careers page
+  can be filled too. Without it, such a job goes to Needs you naming the site.
+
+**Where your details go.** Applicant details and stored answers stay in this
+Chrome profile's storage, which is not encrypted (see *Your API key*). They
+are typed only into the application forms BidBot fills, and each receipt on
+your collector keeps the fields as they were sent. They are never sent to
+OpenAI: a generated answer's request carries the question, the job
+description, and the tailored and master resumes, with nothing added from
+Applicant details or Stored answers. Generated answers are cached per job and
+question, and the receipt marks them as generated.
+
+### Modes
+
+Each application site has one mode, shown and changed under **Sites** in the
+Job bid tab:
+
+- **Automatic**: submits once the final check passes. The default for a site
+  with an adapter (see *Adding an adapter*).
+- **Supervised**: fills to the last step, then waits under **Waiting for
+  approval**. **Approve** brings the tab forward and BidBot presses submit.
+  The default for every other site. **No adapter ships yet, so every site
+  starts supervised.**
+- **Assist**: fills and stops; you submit, then press **Mark applied**.
+
+The **final check** runs on the last step, before anything is pressed: every
+required field holds an answer from an allowed source and reads back as kept;
+no validation message shows; no challenge is on the page; the record is not
+held and not already applied; the applicant's daily application cap is not
+reached; and a minute has passed since the last submission. A failed check
+sends the job to Needs you, naming the check.
+
+**The breaker.** Three engine failures in a row on an automatic site (a value
+that will not stay, a validation error that will not clear, no submit
+control, no confirmation) switch that site to supervised and say so in a
+notification. A sign-in, a challenge or a question for you does not count.
+
+**Never twice.** A record already applied to is skipped before anything
+opens. `submitting` is written before submit is pressed, and a submit is never
+pressed again: after a restart BidBot only looks for the confirmation, and
+without one the job goes to Needs you as *not confirmed*. A site that says
+you have already applied marks the record applied, by you.
+
+**Pace.** At most **Daily application cap (per applicant)** submissions a day
+(default 40, under Settings → Automation); later jobs wait in the queue for
+the next day. Submissions are always at least a minute apart.
+
+### Needs you
+
+Whatever BidBot will not or cannot do goes to **Needs you** in the Job bid
+tab, with the reason: a sign-in, an account to create, a challenge, a
+verification code, an assessment, a form in a language BidBot does not read,
+a question it has no allowed answer for, a validation error, a value the site
+did not keep, no submit control, no confirmation, no application form, an
+apply-by-email posting, or a final check that failed.
+
+- **Continue** goes on from where the job stopped. A question gets an answer
+  box; with **Remember for later forms** ticked (the default) the answer is
+  added to the profile's stored answers, and the next form with that question
+  needs no one.
+- **Open tab** brings the job's tab forward. Up to five Needs-you tabs stay
+  open; older ones are closed and **Reopen** opens the job again.
+- **A sign-in** is announced at once in a notification. Sign in in the tab;
+  BidBot looks at it every 10 seconds for 30 minutes and carries on as soon as
+  the form appears, with no second entry.
+- **Apply by email** shows the address, a drafted message and the files.
+  BidBot does not send email.
+- **Mark applied** records it applied by you; **Dismiss** drops the job.
+
+### Receipts
+
+Each application that ends (confirmed, already applied, closed, needs you, or
+not confirmed) is sent to the collector's `/api/applications`: the job, site,
+mode, who submitted, the times, every field with its answer and where the
+answer came from, the files, and a screenshot of the confirmation. A confirmed
+application marks the record applied by BidBot (by you, when you pressed
+Approve or Mark applied); an already-applied page marks it applied by you; a
+closed posting cancels it as closed. The other two leave the record as it was.
+The
+Job bid tab's **Applied** list and the dashboard's Applied column link each
+**receipt**. A run's history entry, and its notification, count the
+applications ("31 saved, 4 held, 24 applied, 3 need you"), and the entry lists
+each one with its outcome.
+
+### What BidBot never does
+
+- Solve, skip or work around a CAPTCHA or any other challenge.
+- Create an account, or read an email or SMS code.
+- Apply through LinkedIn or Indeed, or follow a link to them.
+- Press submit twice for one job.
+
+### Adding an adapter
+
+The engine fills any form on its own; an adapter tells it only what it cannot
+guess for one site, and lets that site start automatic. An adapter ships only
+when the site's saved pages pass.
+
+1. Save every step of the site's form, its confirmation, and its
+   already-applied and closed pages under `test/fixtures/apply/<site>/`, with
+   no personal data in them.
+2. Write `apply-<site>.js`, which calls `BidbotApplyKit.use({ name, hosts, … })`
+   with only what the site needs: `formRoot`, `steps`, `setters`, `kindOf`,
+   `dropZone`, `confirmation`, `alreadyApplied`, `closed`, `signIn`,
+   `assessment` (see the top of `content-apply-kit.js`).
+3. Add `{ name, hosts, file: "apply-<site>.js" }` to `ADAPTERS` in
+   `applying.js`, so the file is put into frames BidBot injects the kit into.
+4. In `manifest.json`, add the hosts to `host_permissions`, and to the
+   `content_scripts` entry that loads `pagecheck.js` and
+   `content-apply-kit.js`, with the adapter file after them.
+5. Add a test that walks the saved pages: every field filled and kept, the
+   right files uploaded, the final check passed, submit pressed and the
+   confirmation recognised, and the already-applied and closed pages
+   recognised.
+
 ## What a caught item shows
 
 Every row is a job the collector did **not** already have — duplicates are
@@ -1015,6 +1157,11 @@ to `0` — it is the only place the threshold appears.
 | `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
 | `icons/bidbot-128.png` | The run notifications' icon |
 | `pagecheck.js`   | Loaded first in every board's tab: tells a challenge page or a sign-in wall from results, without touching the page |
+| `applylink.js`   | Loaded in every board's tab: finds a posting's Apply control and what it does (on the board, a link out, an email) |
+| `applicant.js`   | Applicant details, stored answers and application preferences on a profile: reading, checking, the values never sent to OpenAI |
+| `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
+| `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
+| `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |

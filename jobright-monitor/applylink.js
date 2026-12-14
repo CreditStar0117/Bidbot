@@ -7,7 +7,9 @@
 // locator where to start. A board script that knows its own Apply control
 // better sets BidbotApplyLink.board = (doc) => ({ kind, url, email }).
 //
-// Read-only: nothing here clicks or follows anything.
+// FIND_APPLY is read-only. PRESS_APPLY, sent only by the application queue
+// when a job is being applied to, presses the board's own Apply control: the
+// one way into a form that opens on the board, in a modal or in a new tab.
 
 (() => {
   if (globalThis.BidbotApplyLink) return;
@@ -100,12 +102,27 @@
     return { kind: "none", url: doc.location?.href || null };
   }
 
-  globalThis.BidbotApplyLink = { find, board: null };
+  // Presses the Apply control: mailto links and LinkedIn or Indeed links are
+  // never pressed.
+  function press(doc = document) {
+    const found = find(doc);
+    if (found.kind === "email" || found.kind === "none") return { pressed: false, ...found };
+    const el = controls(doc).find((c) => {
+      const href = c.getAttribute?.("href") || "";
+      return !/^mailto:/i.test(href) && !/(^|\.)(linkedin\.com|indeed\.[a-z.]+)(\/|$)/i.test(absolute(href, doc)?.replace(/^https?:\/\//, "") || "");
+    });
+    if (!el) return { pressed: false, ...found };
+    el.scrollIntoView?.({ block: "center" });
+    el.click();
+    return { pressed: true, ...found };
+  }
+
+  globalThis.BidbotApplyLink = { find, press, board: null };
 
   chrome.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
-    if (message?.type !== "FIND_APPLY") return undefined;
+    if (message?.type !== "FIND_APPLY" && message?.type !== "PRESS_APPLY") return undefined;
     try {
-      sendResponse({ ok: true, ...find(document) });
+      sendResponse({ ok: true, ...(message.type === "FIND_APPLY" ? find(document) : press(document)) });
     } catch (err) {
       sendResponse({ ok: false, error: String(err?.message || err) });
     }

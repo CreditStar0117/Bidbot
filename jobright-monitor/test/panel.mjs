@@ -33,7 +33,9 @@ async function waitFor(url, ms = 15000) {
   }
 }
 
-export async function openPanel({ width = 420, height = 1600 } = {}) {
+// `before`: page source run before anything in the panel loads, e.g. to seed
+// window.__seedStorage or answer the collector's URLs without reaching it.
+export async function openPanel({ width = 420, height = 1600, before = null } = {}) {
   if (!CHROME) throw new Error("no Chrome or Chromium on PATH");
   const children = [];
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "bidbot-panel-"));
@@ -89,6 +91,7 @@ export async function openPanel({ width = 420, height = 1600 } = {}) {
   await cdp("Runtime.enable");
   await cdp("Page.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  if (before) await cdp("Page.addScriptToEvaluateOnNewDocument", { source: before });
   await cdp("Page.navigate", { url: PANEL_URL });
   await sleep(1200);
 

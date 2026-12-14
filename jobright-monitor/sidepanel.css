@@ -874,6 +874,15 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .run-pair-name { font-weight: 600; color: var(--fg); }
 .run-pair-flag { color: var(--err); }
 .run-reasons { margin: 3px 0 0; padding-left: 16px; color: var(--muted); }
+.run-apps-head { margin-top: 8px; font-weight: 600; color: var(--fg); }
+.run-apps { list-style: none; margin: 2px 0 0; padding: 0; }
+.run-apps > li { padding: 4px 0; border-top: 1px solid var(--line-soft); }
+.run-app-outcome { padding: 0 6px; border-radius: var(--pill); font-size: 10.5px; background: var(--sunken); color: var(--muted); }
+.run-app-outcome.confirmed, .run-app-outcome.already-applied { background: var(--ok-soft); color: var(--ok); }
+.run-app-outcome.needs-you, .run-app-outcome.not-confirmed { background: var(--err-soft); color: var(--err); }
+.run-app-outcome.waiting-approval { background: var(--accent-soft); color: var(--accent); }
+.run-app-host { color: var(--muted); }
+.run-app-reason { margin-top: 2px; color: var(--muted); }
 #runHistoryEmpty[hidden], #runHistoryUnsent[hidden] { display: none; }
 
 .plan-editor {
@@ -955,3 +964,22 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
   margin-bottom: 12px;
 }
 .seed-card .form-section { margin-top: 0; }
+
+/* The Job bid pane: applications by where they stand. */
+.apply-pane .form-section .count { margin-left: 4px; vertical-align: 1px; }
+.apply-summary { margin-top: 0; }
+.apply-list li .plan-summary { overflow-wrap: anywhere; }
+.apply-kind { font-weight: 600; color: var(--err); }
+.apply-kind.waiting { color: var(--accent); }
+.apply-kind.done { color: var(--ok); }
+.apply-question { margin-top: 7px; }
+.apply-question .field-label { margin: 0 0 2px; }
+.apply-question input, .apply-question select { width: 100%; }
+.apply-email { margin-top: 6px; display: grid; gap: 4px; }
+.apply-email textarea { width: 100%; min-height: 6em; font-size: 11.5px; }
+.apply-files { margin: 4px 0 0; padding-left: 16px; font-size: 11.5px; }
+.site-modes li { display: flex; align-items: center; gap: 8px; }
+.site-modes .site-host { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.apply-pane .site-modes select { flex: 0 0 8.5rem; width: 8.5rem; }
+.apply-list .apply-files li { border: none; padding: 0; margin: 2px 0; background: none; }
+#needsEmpty[hidden], #approvalEmpty[hidden], #applyQueueEmpty[hidden], #appliedEmpty[hidden], #siteModeEmpty[hidden], #applyStatus[hidden] { display: none; }

@@ -6,7 +6,7 @@
 
   "minimum_chrome_version": "116",
 
-  "permissions": ["storage", "alarms", "tabs", "scripting", "sidePanel", "notifications"],
+  "permissions": ["storage", "alarms", "tabs", "scripting", "sidePanel", "notifications", "webNavigation"],
   "host_permissions": [
     "https://jobright.ai/*",
     "https://*.jobright.ai/*",
@@ -30,10 +30,25 @@
     "https://remjobs.works/*",
     "https://firstengineer.work/*",
     "https://www.firstengineer.work/*",
+    "https://boards.greenhouse.io/*",
+    "https://job-boards.eu.greenhouse.io/*",
+    "https://jobs.lever.co/*",
+    "https://jobs.eu.lever.co/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://apply.workable.com/*",
+    "https://jobs.smartrecruiters.com/*",
+    "https://*.teamtailor.com/*",
+    "https://*.recruitee.com/*",
+    "https://*.jobs.personio.de/*",
+    "https://*.jobs.personio.com/*",
+    "https://*.bamboohr.com/*",
+    "https://*.breezy.hr/*",
+    "https://join.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://api.openai.com/*"
   ],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
 
   "background": {
     "service_worker": "background.js",
@@ -41,6 +56,28 @@
   },
 
   "content_scripts": [
+    {
+      "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://jobs.eu.lever.co/*",
+        "https://jobs.ashbyhq.com/*",
+        "https://apply.workable.com/*",
+        "https://jobs.smartrecruiters.com/*",
+        "https://*.teamtailor.com/*",
+        "https://*.recruitee.com/*",
+        "https://*.jobs.personio.de/*",
+        "https://*.jobs.personio.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.breezy.hr/*",
+        "https://join.com/*"
+      ],
+      "js": ["pagecheck.js", "content-apply-kit.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
     {
       "matches": [
         "https://jobright.ai/*",

@@ -760,7 +760,7 @@ const PROFILE_TEXT_FIELDS = [
 const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, ...PROFILE_CHECK_FIELDS, "model", "resumeStyle", "region"];
 // Kept with the profile but not shown in the form: a Load sets them and a
 // Save sends them back unchanged. Site modes are set in the Job bid pane.
-const CARRIED_DEFAULTS = { template: "", siteModes: {}, applySeeded: false };
+const CARRIED_DEFAULTS = { template: "", applySeeded: false };
 const CARRIED_FIELDS = Object.keys(CARRIED_DEFAULTS);
 let carried = {};
 
@@ -1266,6 +1266,7 @@ const automationStatusEl = $("automationStatus");
 const automationPausedEl = $("automationPaused");
 const graceMinutesEl = $("graceMinutes");
 const resumeCapEl = $("resumeCap");
+const applyCapEl = $("applyCap");
 const usageTodayEl = $("usageToday");
 const planListEl = $("planList");
 const planListEmptyEl = $("planListEmpty");
@@ -1345,9 +1346,13 @@ function renderUsageToday(state) {
   const counts = Object.entries(today.resumes)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([who, n]) => `${who} ${n}${n >= state.resumeCap ? " (cap reached)" : ""}`);
-  usageTodayEl.textContent = counts.length
-    ? `Today: ${counts.join(" · ")} of ${state.resumeCap} · ${today.tokens.total.toLocaleString()} tokens`
-    : "Today: no resumes written yet.";
+  const applied = Object.entries(today.applications || {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([who, n]) => `${who} ${n}${n >= state.applyCap ? " (cap reached)" : ""}`);
+  usageTodayEl.textContent =
+    (counts.length
+      ? `Today: ${counts.join(" · ")} of ${state.resumeCap} · ${today.tokens.total.toLocaleString()} tokens`
+      : "Today: no resumes written yet.") + (applied.length ? ` · applications: ${applied.join(" · ")} of ${state.applyCap}` : "");
 }
 
 function renderAutomation(state) {
@@ -1355,6 +1360,7 @@ function renderAutomation(state) {
   automationPausedEl.checked = !!state.paused;
   if (document.activeElement !== graceMinutesEl) graceMinutesEl.value = state.graceMinutes;
   if (document.activeElement !== resumeCapEl) resumeCapEl.value = state.resumeCap;
+  if (document.activeElement !== applyCapEl) applyCapEl.value = state.applyCap;
   renderUsageToday(state);
 
   automationStatusEl.className = "automation-status";
@@ -1514,12 +1520,43 @@ function pairItem(pair) {
   return li;
 }
 
+const APPLICATION_OUTCOMES = {
+  confirmed: "applied",
+  "needs-you": "needs you",
+  "waiting-approval": "waiting for approval",
+  "already-applied": "already applied",
+  closed: "closed",
+  "not-confirmed": "not confirmed"
+};
+
+// One application of a run: the job, where it was, and how it ended.
+function applicationItem(app) {
+  const job = [app.title, app.company ? `(${app.company})` : null].filter(Boolean).join(" ") || app.id;
+  const li = el(
+    "li",
+    {},
+    el("span", { className: `run-app-outcome ${app.outcome}`, textContent: APPLICATION_OUTCOMES[app.outcome] || app.outcome }),
+    ` ${job}`
+  );
+  if (app.host) li.append(el("span", { className: "run-app-host", textContent: ` · ${app.host}` }));
+  if (app.reason) li.append(el("div", { className: "run-app-reason", textContent: app.reason }));
+  return li;
+}
+
 function historyItem(entry, focus) {
   const totals = runTotals(entry);
   const line = [`${totals.saved} saved`, `${totals.held} held`];
+  // The same order as the notification (automation.js runSummary).
+  const apps = entry.applications || [];
+  if (apps.length) {
+    const n = (outcome) => apps.filter((a) => a.outcome === outcome).length;
+    line.push(`${n("confirmed")} applied`, `${n("needs-you")} need you`);
+    if (n("waiting-approval")) line.push(`${n("waiting-approval")} waiting for approval`);
+  }
   const blocked = (entry.pairs || []).filter((p) => p.blocked).map((p) => sourceLabel(p.source));
   if (blocked.length) line.push(`${[...new Set(blocked)].join(", ")} blocked`);
   if (entry.capReached?.length) line.push(`daily cap reached for ${entry.capReached.map((c) => c.applicant).join(", ")}`);
+  if (entry.applyCapReached?.length) line.push(`application cap reached for ${entry.applyCapReached.map((c) => c.applicant).join(", ")}`);
   if (entry.outcome === "skipped" || entry.outcome === "missed") line.splice(0, line.length, entry.reason || "");
 
   const summary = el(
@@ -1547,6 +1584,15 @@ function historyItem(entry, focus) {
   const hosts = applyHostTotals([entry]);
   if (hosts.length) body.append(el("p", { className: "run-hosts", textContent: `Saved jobs apply on: ${hostsText(hosts)}` }));
   if (entry.pairs?.length) body.append(el("ul", { className: "run-pairs" }, ...entry.pairs.map(pairItem)));
+  for (const c of entry.applyCapReached || []) {
+    body.append(el("p", { className: "run-pair-flag", textContent: `Application cap of ${c.cap} reached for ${c.applicant}` }));
+  }
+  if (apps.length) {
+    body.append(
+      el("p", { className: "run-apps-head", textContent: `Applications (${apps.length})` }),
+      el("ul", { className: "run-apps" }, ...apps.map(applicationItem))
+    );
+  }
 
   const details = el("details", { open: entry.id === focus }, summary, body);
   const li = el("li", { className: entry.id === focus ? "focus" : "" }, details);
@@ -1794,6 +1840,11 @@ resumeCapEl.addEventListener("change", async () => {
   if (reply.ok) renderAutomation(reply);
 });
 
+applyCapEl.addEventListener("change", async () => {
+  const reply = await send({ type: "SET_AUTOMATION", patch: { applyCap: Number(applyCapEl.value) } });
+  if (reply.ok) renderAutomation(reply);
+});
+
 // ---- routing --------------------------------------------------------------------
 //
 // One region at a time, edited as a working copy and saved whole. An EU region
@@ -1966,9 +2017,10 @@ function wireTabStrip(listEl, { onSelect } = {}) {
 
 const mainTabs = wireTabStrip($("mainTabs"), {
   // Picking a top-level tab also leaves the settings screen, if it is open.
-  onSelect: () => {
+  onSelect: (tab) => {
     $("pane-profile").hidden = true;
     $("openSettings").setAttribute("aria-expanded", "false");
+    if (tab.id === "tab-bid") loadApplying();
   }
 });
 
@@ -2012,6 +2064,344 @@ closeSettingsEl.addEventListener("click", () => {
   showSettings(false);
   openSettingsEl.focus();
 });
+
+// ---------------------------------------------------------------------------
+// Job bid: the application queue
+//
+// What the queue holds, by where each job stands: Needs you first (with an
+// answer box for a question BidBot may not answer, and the drafted email for
+// a posting that takes applications by email), then what waits for Approve,
+// the queue itself, saved jobs that can be applied to by hand, what has been
+// applied with its receipt, and each site's mode. The worker announces every
+// change (APPLY_UPDATE); the pane reads the whole state again.
+// ---------------------------------------------------------------------------
+
+const COLLECTOR = "http://localhost:4500";
+
+const NEED_LABELS = {
+  signin: "Sign-in required",
+  account: "Account required",
+  challenge: "Challenge",
+  code: "Verification code",
+  assessment: "Assessment",
+  excluded: "Excluded site",
+  language: "Language",
+  question: "Question to answer",
+  validation: "Validation error",
+  "not-kept": "Value not kept",
+  "no-submit": "No submit control",
+  "not-confirmed": "Not confirmed",
+  "no-form": "No application form",
+  email: "Apply by email",
+  check: "Final check failed",
+  assist: "Assist: submit it yourself",
+  stuck: "No progress",
+  files: "Files",
+  profile: "Profile missing",
+  error: "Error"
+};
+
+const STATE_LABELS = {
+  queued: "Queued",
+  opening: "Opening the posting",
+  filling: "Filling the form",
+  ready: "Filled — checking",
+  submitting: "Submitting",
+  held: "Waits for review in the dashboard"
+};
+
+const MODE_NAMES = { automatic: "Automatic", supervised: "Supervised", assist: "Assist" };
+
+const applyStatusEl = $("applyStatus");
+let applyLoadTimer = null;
+
+function showApplyStatus(text, kind = "") {
+  applyStatusEl.textContent = text;
+  applyStatusEl.className = `hint ${kind}`;
+  applyStatusEl.hidden = !text;
+}
+
+const hostOfUrl = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
+function applyHead(job) {
+  return el(
+    "div",
+    { className: "plan-head" },
+    el("span", { className: "plan-name", textContent: `${job.title || "Untitled"}${job.company ? ` — ${job.company}` : ""}` }),
+    el("span", { className: "plan-badge", textContent: job.host || hostOfUrl(job.url || job.href) || "—" })
+  );
+}
+
+function button(action, text, { primary = false } = {}) {
+  const b = el("button", { type: "button", textContent: text, className: primary ? "primary" : "" });
+  b.dataset.action = action;
+  return b;
+}
+
+function needItem(job) {
+  const kind = job.need?.kind || "error";
+  const li = el("li");
+  li.dataset.id = job.id;
+  li.dataset.kind = kind;
+  li.append(
+    applyHead(job),
+    el(
+      "p",
+      { className: "plan-summary" },
+      el("span", { className: "apply-kind", textContent: NEED_LABELS[kind] || kind }),
+      job.need?.reason ? ` — ${job.need.reason}` : ""
+    )
+  );
+
+  if (kind === "question") {
+    (job.need.questions || []).forEach((q, i) => {
+      const id = `answer-${job.id}-${i}`;
+      const input = q.options?.length
+        ? el("select", { id }, el("option", { value: "", textContent: "Choose…" }), ...q.options.map((o) => el("option", { value: o, textContent: o })))
+        : el("input", { id, type: "text", autocomplete: "off" });
+      input.dataset.question = q.question;
+      input.className = "apply-answer";
+      li.append(el("div", { className: "apply-question" }, el("label", { className: "field-label", htmlFor: id, textContent: q.question }), input));
+    });
+    const remember = el("input", { type: "checkbox", checked: true, className: "apply-remember" });
+    li.append(el("label", { className: "opt" }, remember, " Remember for later forms"));
+  }
+
+  if (kind === "email" && job.need.email) {
+    const e = job.need.email;
+    const mailto = `mailto:${e.to}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}`;
+    li.append(
+      el(
+        "div",
+        { className: "apply-email" },
+        el("div", {}, "To: ", el("a", { href: mailto, textContent: e.to, className: "apply-mailto" })),
+        el("div", { textContent: `Subject: ${e.subject}`, className: "apply-subject" }),
+        el("textarea", { readOnly: true, value: e.body, className: "apply-body", rows: 5 }),
+        el(
+          "ul",
+          { className: "apply-files" },
+          ...(job.need.files || []).map((f) => el("li", {}, el("a", { href: f.url, target: "_blank", rel: "noopener", textContent: f.name })))
+        )
+      )
+    );
+  }
+
+  const controls = el("div", { className: "controls" });
+  if (job.tabId != null || job.url) controls.append(button("open", job.tabId != null ? "Open tab" : "Reopen"));
+  if (!["email", "excluded", "profile"].includes(kind)) {
+    controls.append(button("continue", kind === "not-confirmed" ? "Check again" : "Continue", { primary: true }));
+  }
+  controls.append(button("mark", "Mark applied"), button("dismiss", "Dismiss"));
+  li.append(controls);
+  return li;
+}
+
+function approvalItem(job) {
+  const li = el("li");
+  li.dataset.id = job.id;
+  const filled = (job.fields || []).filter((f) => f.kept !== false && f.answer).length;
+  li.append(
+    applyHead(job),
+    el("p", { className: "plan-summary" }, el("span", { className: "apply-kind waiting", textContent: "Filled" }), ` — ${filled} field(s), ${job.files?.length || 0} file(s)`),
+    el("div", { className: "controls" }, button("open", "Open tab"), button("approve", "Approve", { primary: true }), button("dismiss", "Dismiss"))
+  );
+  return li;
+}
+
+function queueItem(job) {
+  const li = el("li");
+  li.dataset.id = job.id;
+  li.append(
+    applyHead(job),
+    el("p", { className: "plan-summary", textContent: `${STATE_LABELS[job.state] || job.state}${job.reason && job.state !== "held" ? ` — ${job.reason}` : ""}` })
+  );
+  if (job.state === "queued" || job.state === "held") li.append(el("div", { className: "controls" }, button("dismiss", "Remove")));
+  return li;
+}
+
+function appliedItem(job) {
+  const li = el("li");
+  li.dataset.id = job.id;
+  const when = job.finishedAt ? formatWhen(job.finishedAt) : "";
+  const line =
+    job.state === "confirmed"
+      ? `Applied by ${job.submittedBy === "person" ? "you" : "BidBot"}${when ? ` · ${when}` : ""}`
+      : job.state === "already-applied"
+        ? `Already applied, by you${job.reason ? ` — ${job.reason}` : ""}`
+        : job.state === "closed"
+          ? `Closed${job.reason ? ` — ${job.reason}` : ""}`
+          : `${job.state}${job.reason ? ` — ${job.reason}` : ""}`;
+  li.append(applyHead(job), el("p", { className: "plan-summary" }, el("span", { className: "apply-kind done", textContent: line })));
+  if (job.receiptId) {
+    li.append(
+      el("div", { className: "controls" }, el("a", { href: `${COLLECTOR}/api/applications/${job.receiptId}/view`, target: "_blank", rel: "noopener", textContent: "Receipt", className: "receipt-link" }))
+    );
+  }
+  return li;
+}
+
+function savedItem(job) {
+  const li = el("li");
+  li.dataset.key = job.key;
+  li.append(
+    applyHead({ ...job, host: job.host }),
+    el("p", { className: "plan-summary", textContent: job.kind === "email" ? "Applies by email" : job.kind === "excluded" ? "Applies through an excluded site" : `Record #${job.recordId}` }),
+    el("div", { className: "controls" }, button("apply", "Apply"))
+  );
+  return li;
+}
+
+function siteItem(host, site, mode) {
+  const li = el("li");
+  li.dataset.host = host;
+  const select = el("select", { className: "site-mode" }, ...Object.entries(MODE_NAMES).map(([value, textContent]) => el("option", { value, textContent })));
+  select.setAttribute("aria-label", `Mode for ${host}`);
+  select.value = mode;
+  const note = site?.by === "breaker" ? " · switched by three failures" : site?.failures ? ` · ${site.failures} failure(s) in a row` : "";
+  li.append(el("span", { className: "site-host", textContent: `${host}${note}` }), select);
+  return li;
+}
+
+function fillList(listId, emptyId, items) {
+  $(listId).replaceChildren(...items);
+  if (emptyId) $(emptyId).hidden = items.length > 0;
+}
+
+function renderApplying(state) {
+  const jobs = state.jobs || [];
+  const by = (states) => jobs.filter((j) => states.includes(j.state));
+  const recent = (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0);
+
+  const needs = by(["needs-you"]).sort((a, b) => (b.need?.at || 0) - (a.need?.at || 0));
+  const waiting = by(["waiting-approval"]).sort(recent);
+  const queued = [...by(["queued", "opening", "filling", "ready", "submitting"]), ...(state.held || [])];
+  const applied = by(["confirmed", "already-applied", "closed"]).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0)).slice(0, 30);
+  const taken = new Set([...jobs.filter((j) => j.state !== "dismissed" && j.state !== "skipped"), ...(state.held || [])].map((j) => j.recordId));
+  const saved = (state.saved || []).filter((j) => !taken.has(j.recordId));
+
+  $("needsCount").textContent = String(needs.length);
+  $("approvalCount").textContent = String(waiting.length);
+  $("applyQueueCount").textContent = String(queued.length);
+  fillList("needsList", "needsEmpty", needs.map(needItem));
+  fillList("approvalList", "approvalEmpty", waiting.map(approvalItem));
+  fillList("applyQueueList", "applyQueueEmpty", queued.map(queueItem));
+  fillList("savedApplyList", null, saved.map(savedItem));
+  fillList("appliedList", "appliedEmpty", applied.map(appliedItem));
+
+  const adapters = new Set((state.adapters || []).flatMap((a) => a.hosts));
+  const hosts = [...new Set([...Object.keys(state.sites || {}), ...jobs.map((j) => j.host).filter(Boolean)])].sort();
+  fillList(
+    "siteModeList",
+    "siteModeEmpty",
+    hosts.map((h) => siteItem(h, state.sites?.[h], state.sites?.[h]?.mode || (adapters.has(h) && !state.guard ? "automatic" : "supervised")))
+  );
+
+  const counts = Object.entries(state.today?.applications || {}).map(([who, n]) => `${who} ${n}`);
+  const last = state.lastSubmitAt ? ` · last submission ${formatWhen(state.lastSubmitAt)}` : "";
+  $("applySummary").textContent = `Applications today: ${counts.length ? counts.join(" · ") : "none yet"} · cap ${state.cap} per applicant${last}.`;
+}
+
+async function loadApplying() {
+  const reply = await send({ type: "APPLY_STATE" });
+  if (!reply.ok) {
+    showApplyStatus(`Could not read the queue: ${reply.error}`, "warn");
+    return;
+  }
+  renderApplying(reply);
+}
+
+function scheduleApplyLoad() {
+  clearTimeout(applyLoadTimer);
+  applyLoadTimer = setTimeout(loadApplying, 150);
+}
+
+async function applyAction(message, done) {
+  const reply = await send(message);
+  showApplyStatus(reply.ok ? done : reply.error || "That did not work.", reply.ok ? "saved" : "warn");
+  await loadApplying();
+  return reply;
+}
+
+$("pane-bid").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-action]");
+  if (!b) return;
+  const li = b.closest("li");
+  const id = li?.dataset.id;
+  switch (b.dataset.action) {
+    case "open":
+      await applyAction({ type: "APPLY_OPEN", id }, "Opened.");
+      break;
+    case "continue": {
+      const answers = [...li.querySelectorAll(".apply-answer")].map((input) => ({ question: input.dataset.question, answer: input.value.trim() }));
+      if (answers.some((a) => !a.answer)) {
+        showApplyStatus("Answer each question first.", "warn");
+        return;
+      }
+      const remember = li.querySelector(".apply-remember")?.checked !== false;
+      await applyAction({ type: "APPLY_CONTINUE", id, answers, remember }, answers.length && remember ? "Answer stored; carrying on." : "Carrying on.");
+      break;
+    }
+    case "approve":
+      await applyAction({ type: "APPLY_APPROVE", id }, "Approved: submitting.");
+      break;
+    case "mark":
+      await applyAction({ type: "APPLY_MARK", id }, "Marked applied, by you.");
+      break;
+    case "dismiss":
+      await applyAction({ type: "APPLY_DISMISS", id }, "Removed.");
+      break;
+    case "apply":
+      await applyAction({ type: "APPLY_JOB", key: li.dataset.key }, "Queued.");
+      break;
+  }
+});
+
+$("siteModeList").addEventListener("change", async (e) => {
+  const select = e.target.closest("select.site-mode");
+  if (!select) return;
+  const host = select.closest("li").dataset.host;
+  await applyAction({ type: "APPLY_SITE_MODE", host, mode: select.value }, `${host} is now ${MODE_NAMES[select.value].toLowerCase()}.`);
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === "APPLY_UPDATE" || msg?.type === "APPLY_SITES") scheduleApplyLoad();
+  if (msg?.type === "SHOW_PANE" && msg.pane === "bid") mainTabs.select($("tab-bid"));
+  return false;
+});
+
+// Filling an employer's own careers site needs the person's say-so for every
+// site, asked once.
+const ALL_SITES = { origins: ["https://*/*", "http://*/*"] };
+
+async function syncAllowAllSites() {
+  let on = false;
+  try {
+    on = !!(await chrome.permissions.contains(ALL_SITES));
+  } catch {
+    on = false;
+  }
+  $("allowAllSites").disabled = on;
+  $("allowAllSitesStatus").textContent = on ? "Allowed." : "Not allowed yet.";
+}
+
+$("allowAllSites").addEventListener("click", async () => {
+  try {
+    await chrome.permissions.request(ALL_SITES);
+  } catch (err) {
+    $("allowAllSitesStatus").textContent = err?.message || String(err);
+    return;
+  }
+  syncAllowAllSites();
+});
+
+syncAllowAllSites();
+if (/pane=bid/.test(location.hash)) mainTabs.select($("tab-bid"));
 
 // ---------------------------------------------------------------------------
 // Theme

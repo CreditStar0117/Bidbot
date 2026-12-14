@@ -69,16 +69,12 @@ export const PREFERENCE_DEFAULTS = {
   // Open questions ("Why do you want to join us?") answered by ChatGPT from
   // the job and the resumes, marked as generated in the receipt.
   generatedAnswers: true,
-  // { host: "automatic" | "supervised" | "assist" }, set in the Job bid pane
-  // and by the breaker. A host not listed takes its default.
-  siteModes: {},
   // The four seed questions are asked once per profile.
   applySeeded: false
 };
 
 export const APPLY_DEFAULTS = { ...DETAIL_DEFAULTS, ...ANSWER_DEFAULTS, ...PREFERENCE_DEFAULTS };
 export const APPLY_FIELDS = Object.keys(APPLY_DEFAULTS);
-export const MODES = ["automatic", "supervised", "assist"];
 
 // Asked once, so the first forms are not all Needs you (design, Open
 // Questions). Two land in the details, one as a stored answer.
@@ -280,8 +276,7 @@ export const preferencesOf = (profile = {}) => {
     consentMarketing: !!p.consentMarketing,
     consentTalentPool: !!p.consentTalentPool,
     attestation: !!p.attestation,
-    generatedAnswers: p.generatedAnswers !== false,
-    siteModes: { ...(p.siteModes || {}) }
+    generatedAnswers: p.generatedAnswers !== false
   };
 };
 
@@ -328,9 +323,6 @@ export function validate(profile = {}) {
   if (relocation && !YES_NO.test(relocation)) errors.push(`relocation is "${relocation}", expected yes or no`);
   if (!WORK_MODES.includes(clean(p.apWorkMode).toLowerCase())) errors.push(`work mode is "${p.apWorkMode}", expected remote, hybrid or onsite`);
   errors.push(...parseAnswers(p.storedAnswers).errors);
-  for (const [host, mode] of Object.entries(p.siteModes || {})) {
-    if (!MODES.includes(mode)) errors.push(`mode for ${host} is "${mode}", expected ${MODES.join(", ")}`);
-  }
   return errors;
 }
 

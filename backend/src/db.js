@@ -217,6 +217,39 @@ export class Store {
       );
     `);
     this.addColumn('cover_docx_path', 'TEXT');
+
+    // Receipts (automate-bid-bot, design decision 15): every outcome BidBot
+    // records for a record's application -- confirmed, needs you, not
+    // confirmed, already applied, closed -- with every field it filled and
+    // where each answer came from, the files sent and the confirmation's
+    // screenshot on disk. Who applied and why an application was cancelled
+    // sit on the record beside its apply_status, and receipt_id points at
+    // the receipt that settled it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS applications (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_id       INTEGER NOT NULL,
+        outcome         TEXT NOT NULL,
+        reason          TEXT,
+        site            TEXT,
+        adapter         TEXT,
+        url             TEXT,
+        mode            TEXT,
+        submitted_by    TEXT,
+        started_at      TEXT,
+        submitted_at    TEXT,
+        confirmed_at    TEXT,
+        confirmation    TEXT,
+        fields          TEXT NOT NULL DEFAULT '[]',
+        files           TEXT NOT NULL DEFAULT '[]',
+        screenshot_path TEXT,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS applications_record ON applications (record_id, id);
+    `);
+    this.addColumn('applied_by', 'TEXT');
+    this.addColumn('apply_reason', 'TEXT');
+    this.addColumn('receipt_id', 'INTEGER');
     this.fillCompanyKeys();
     this.db.exec('CREATE INDEX IF NOT EXISTS records_company_key ON records (company_key)');
 
@@ -459,12 +492,77 @@ export class Store {
    * either/or, and a single value cannot hold both at once. `none` is where
    * every record starts.
    */
-  setApplyStatus(id, status) {
+  setApplyStatus(id, status, { by = null, reason = null, receiptId = null } = {}) {
     if (!APPLY_STATUSES.includes(status)) throw new Error(`unknown apply status "${status}"`);
+    const none = status === 'none';
     this.db
-      .prepare('UPDATE records SET apply_status = ?, apply_status_at = ? WHERE id = ?')
-      .run(status, status === 'none' ? null : new Date().toISOString(), id);
+      .prepare(
+        `UPDATE records SET apply_status = ?, apply_status_at = ?, applied_by = ?, apply_reason = ?, receipt_id = ?
+          WHERE id = ?`,
+      )
+      .run(
+        status,
+        none ? null : new Date().toISOString(),
+        status === 'applied' ? by || 'person' : null,
+        none ? null : reason,
+        none ? null : receiptId,
+        id,
+      );
     return this.get(id);
+  }
+
+  /* --- receipts ------------------------------------------------------------ */
+
+  addApplication(app) {
+    const json = (v) => JSON.stringify(Array.isArray(v) ? v : []);
+    const text = (v) => (v === null || v === undefined || v === '' ? null : String(v));
+    const result = this.db
+      .prepare(
+        `INSERT INTO applications (record_id, outcome, reason, site, adapter, url, mode, submitted_by,
+           started_at, submitted_at, confirmed_at, confirmation, fields, files, screenshot_path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        app.recordId,
+        app.outcome,
+        text(app.reason),
+        text(app.site),
+        text(app.adapter),
+        text(app.url),
+        text(app.mode),
+        text(app.submittedBy),
+        text(app.startedAt),
+        text(app.submittedAt),
+        text(app.confirmedAt),
+        text(app.confirmation),
+        json(app.fields),
+        json(app.files),
+        text(app.screenshotPath),
+        new Date().toISOString(),
+      );
+    return this.getApplication(Number(result.lastInsertRowid));
+  }
+
+  setApplicationScreenshot(id, file) {
+    this.db.prepare('UPDATE applications SET screenshot_path = ? WHERE id = ?').run(file, id);
+    return this.getApplication(id);
+  }
+
+  getApplication(id) {
+    const row = this.db.prepare('SELECT * FROM applications WHERE id = ?').get(id);
+    return row ? { ...row, fields: JSON.parse(row.fields), files: JSON.parse(row.files) } : null;
+  }
+
+  allScreenshots() {
+    return this.db.prepare('SELECT screenshot_path FROM applications WHERE screenshot_path IS NOT NULL').all().map((r) => r.screenshot_path);
+  }
+
+  /** A record's receipts, newest first. */
+  applicationsFor(recordId) {
+    return this.db
+      .prepare('SELECT * FROM applications WHERE record_id = ? ORDER BY id DESC')
+      .all(recordId)
+      .map((row) => ({ ...row, fields: JSON.parse(row.fields), files: JSON.parse(row.files) }));
   }
 
   markRejected(id) {
@@ -599,6 +697,7 @@ export class Store {
     if (!record) return null;
     this.db.prepare('DELETE FROM drafts WHERE record_id = ?').run(id);
     this.db.prepare('DELETE FROM cover_sources WHERE record_id = ?').run(id);
+    this.db.prepare('DELETE FROM applications WHERE record_id = ?').run(id);
     this.db.prepare('DELETE FROM records WHERE id = ?').run(id);
     return record;
   }
@@ -606,7 +705,7 @@ export class Store {
   /** Clear the log. Returns every row that was removed, so its files can go too. */
   removeAll() {
     const records = this.db.prepare('SELECT * FROM records').all();
-    this.db.exec('DELETE FROM drafts; DELETE FROM cover_sources; DELETE FROM records;');
+    this.db.exec('DELETE FROM drafts; DELETE FROM cover_sources; DELETE FROM applications; DELETE FROM records;');
     return records;
   }
 

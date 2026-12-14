@@ -75,7 +75,7 @@ await test("7.1 details are read per country; diversity answers default to prefe
   assert.deepEqual(d.languages, [{ language: "English", level: "C1" }, { language: "Romanian", level: "Native" }]);
   assert.deepEqual(d.diversity, { gender: "Prefer not to say", ethnicity: "Prefer not to say", veteran: "Prefer not to say", disability: "Prefer not to say" });
   const prefs = Applicant.preferencesOf({});
-  assert.deepEqual(prefs, { consentMarketing: false, consentTalentPool: false, attestation: false, generatedAnswers: true, siteModes: {} });
+  assert.deepEqual(prefs, { consentMarketing: false, consentTalentPool: false, attestation: false, generatedAnswers: true });
 });
 
 await test("7.1 what cannot be read is refused", () => {
@@ -85,10 +85,9 @@ await test("7.1 what cannot be read is refused", () => {
     apWorkAuth: "EU: maybe",
     apSponsorship: "no colon here",
     apWorkMode: "sometimes",
-    storedAnswers: "Q: dangling",
-    siteModes: { "boards.greenhouse.io": "turbo" }
+    storedAnswers: "Q: dangling"
   });
-  assert.equal(errors.length, 7, errors.join("\n"));
+  assert.equal(errors.length, 6, errors.join("\n"));
   assert.deepEqual(Applicant.validate(anaData), []);
 });
 
@@ -111,14 +110,12 @@ await test("7.1 details, stored answers and preferences round-trip with the prof
   assert.equal(fresh.profile.apGender, "Prefer not to say", "defaults on a profile saved before applying existed");
   assert.equal(fresh.profile.generatedAnswers, true);
   assert.equal(fresh.profile.attestation, false);
-  assert.deepEqual(fresh.profile.siteModes, {});
 
-  const set = await worker.call({ type: "SET_PROFILE", patch: { ...anaData, attestation: true, siteModes: { "jobs.lever.co": "supervised" } } });
+  const set = await worker.call({ type: "SET_PROFILE", patch: { ...anaData, attestation: true } });
   assert.equal(set.ok, true, set.error);
   const back = (await worker.call({ type: "GET_PROFILE" })).profile;
   for (const [k, v] of Object.entries(anaData)) assert.equal(back[k], v, k);
   assert.equal(back.attestation, true);
-  assert.deepEqual(back.siteModes, { "jobs.lever.co": "supervised" });
 
   // Kept under a name, and loaded back.
   const saved = await worker.call({ type: "SAVE_PROFILE_AS", name: "Kept", profile: back });
@@ -127,7 +124,6 @@ await test("7.1 details, stored answers and preferences round-trip with the prof
   const loaded = await worker.call({ type: "LOAD_PROFILE", name: "Kept" });
   for (const [k, v] of Object.entries(anaData)) assert.equal(loaded.fields[k], v, k);
   assert.equal(loaded.fields.attestation, true);
-  assert.deepEqual(loaded.fields.siteModes, { "jobs.lever.co": "supervised" });
 });
 
 await test("7.1 Save refuses details that cannot be read, and keeps what was there", async () => {

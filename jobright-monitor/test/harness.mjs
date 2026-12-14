@@ -92,7 +92,15 @@ export function createChrome() {
     // url -> function(message, tab) for tabs created later
     pageFor: (_url) => null,
     // url -> false for a tab that never finishes loading
-    loads: (_url) => true
+    loads: (_url) => true,
+    // A tab's frames, as webNavigation.getAllFrames lists them. A page's
+    // answer is called with the frame a message was sent to.
+    framesOf: (tab) => [{ frameId: 0, parentFrameId: -1, url: tab.url }],
+    // origin -> whether the extension may read it
+    permitted: (_origin) => true,
+    permissionRequests: [],
+    windowUpdates: [],
+    captures: []
   };
 
   const area = (bag) => ({
@@ -202,12 +210,13 @@ export function createChrome() {
           for (const fn of [...state.listeners.tabRemoved]) fn(id, {});
         }
       },
-      async sendMessage(tabId, message) {
+      async sendMessage(tabId, message, opts = {}) {
         const answer = answerFor(tabId);
         if (!answer) throw new Error("Could not establish connection. Receiving end does not exist.");
-        return answer(structuredClone(message), state.tabs.get(tabId));
+        return answer(structuredClone(message), state.tabs.get(tabId), opts?.frameId ?? 0);
       },
-      async captureVisibleTab() {
+      async captureVisibleTab(windowId, opts) {
+        state.captures.push({ windowId, opts });
         return "data:image/png;base64,iVBORw0KGgo=";
       },
       onRemoved: event(state.listeners.tabRemoved),
@@ -223,6 +232,7 @@ export function createChrome() {
         return { id, tabs };
       },
       async update(id, opts) {
+        state.windowUpdates.push({ id, ...opts });
         return { id, ...opts };
       },
       async get(id) {
@@ -240,6 +250,21 @@ export function createChrome() {
       async executeScript(opts) {
         state.executeScript.push(opts);
         return [];
+      }
+    },
+    webNavigation: {
+      async getAllFrames({ tabId }) {
+        const tab = state.tabs.get(tabId);
+        return tab ? state.framesOf({ ...tab }) : null;
+      }
+    },
+    permissions: {
+      async contains({ origins = [] } = {}) {
+        return origins.every((o) => state.permitted(o.replace(/\/\*$/, "")));
+      },
+      async request(req) {
+        state.permissionRequests.push(req);
+        return true;
       }
     },
     notifications: {
@@ -284,7 +309,7 @@ export function createNetwork() {
     openaiCalls: 0
   };
 
-  const response = (status, json) => ({
+  const response = (status, json, bytes = null) => ({
     ok: status >= 200 && status < 300,
     status,
     statusText: String(status),
@@ -293,7 +318,11 @@ export function createNetwork() {
       return structuredClone(json);
     },
     async text() {
-      return JSON.stringify(json);
+      return bytes ? Buffer.from(bytes).toString("utf8") : JSON.stringify(json);
+    },
+    async arrayBuffer() {
+      const b = Buffer.from(bytes || JSON.stringify(json ?? null));
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
     }
   });
 
@@ -340,7 +369,7 @@ export function createNetwork() {
       if (!route) return response(404, { error: "no route" });
       const out = await route(body, u, opts);
       if (out instanceof Error) throw out;
-      return response(out.status ?? 200, out.json);
+      return response(out.status ?? 200, out.json, out.bytes);
     }
 
     throw new TypeError("Failed to fetch");
@@ -503,3 +532,160 @@ export function profile(region, extra = {}) {
     ...extra
   };
 }
+
+// ---------------------------------------------------------------------------
+// Applying: an application form as the kit would read and fill it, and the
+// collector's side of it
+// ---------------------------------------------------------------------------
+
+// A form page that answers the kit's APPLY_* messages. `steps` lists each
+// step's fields as APPLY_SCAN reports them; the last step has Submit, the
+// others Next. `keep(field, value)` says whether the page keeps a value;
+// `hold(message)` may return a promise that never settles, to leave a worker
+// stuck on that message.
+export function applyPage({
+  url,
+  adapter = null,
+  lang = "en",
+  steps = [[]],
+  situation = null,
+  confirm = "Thank you for applying",
+  keep = () => true,
+  validation = () => [],
+  hold = null,
+  afterSubmit = null
+} = {}) {
+  const page = {
+    url,
+    step: 0,
+    values: {},
+    fills: [],
+    presses: [],
+    submits: 0,
+    submitted: false,
+    situation,
+    afterSubmit: null,
+    messages: []
+  };
+  const fields = () => steps[Math.min(page.step, steps.length - 1)] || [];
+  const last = () => page.step >= steps.length - 1;
+  const stepsOf = () =>
+    last() ? { next: null, review: null, submit: { id: "b-submit", text: "Submit application" } } : { next: { id: `b-next${page.step}`, text: "Next" }, review: null, submit: null };
+  const confirmation = () => (page.submitted && !page.afterSubmit?.situation ? confirm : null);
+  const scan = () => ({
+    url,
+    host: new URL(url).hostname,
+    frame: "top",
+    title: "Apply",
+    lang,
+    adapter,
+    situation: page.afterSubmit?.situation || page.situation,
+    confirmation: confirmation(),
+    hasForm: !page.submitted && fields().length > 0,
+    hasFile: !page.submitted && fields().some((f) => f.kind === "file"),
+    fields: page.submitted ? [] : fields().map((f) => ({ options: [], required: false, ...f, value: page.values[f.id] ?? null })),
+    steps: page.submitted ? { next: null, review: null, submit: null } : stepsOf(),
+    validation: page.submitted ? [] : validation(page)
+  });
+  page.answer = async (message) => {
+    page.messages.push(message.type);
+    const held = hold?.(message, page);
+    if (held) await held;
+    switch (message.type) {
+      case "APPLY_PING":
+        return { ok: true, kit: true, url, adapter };
+      case "APPLY_SCAN":
+        return { ok: true, ...scan() };
+      case "APPLY_OPTIONS":
+        return { ok: true, options: fields().find((f) => f.id === message.id)?.options || [] };
+      case "APPLY_FILL": {
+        const results = [];
+        for (const f of message.fills) {
+          const field = fields().find((x) => x.id === f.id);
+          page.fills.push({ id: f.id, question: field?.question, value: f.value });
+          const kept = !!field && keep(field, f.value, page);
+          if (kept) page.values[f.id] = f.value;
+          results.push({ id: f.id, kept, ...(field?.kind === "file" ? { files: [f.value?.name] } : {}) });
+        }
+        return { ok: true, results, validation: validation(page) };
+      }
+      case "APPLY_STEP": {
+        page.presses.push(message.which);
+        const want = stepsOf()[message.which];
+        if (!want || page.submitted) return { ok: true, pressed: false, error: `no ${message.which} control on the page` };
+        if (message.which === "submit") {
+          page.submits++;
+          page.submitted = true;
+          page.afterSubmit = afterSubmit?.(page) || null;
+        } else if (!validation(page).length) {
+          page.step++;
+        }
+        return { ok: true, pressed: true, text: want.text };
+      }
+      case "APPLY_CHECK":
+        return { ok: true, situation: page.afterSubmit?.situation || page.situation, confirmation: confirmation(), validation: page.submitted ? [] : validation(page) };
+      default:
+        return undefined;
+    }
+  };
+  return page;
+}
+
+// The collector's records, files and receipts, for the application queue.
+// `records` maps an id to { status, apply_status }.
+export function applyBackend(net, { records = {}, saveStatus = () => "saved" } = {}) {
+  const db = { records, receipts: [], fileRequests: [], nextId: 1 };
+  net.backend["/save-data"] = (body) => {
+    const id = db.nextId++;
+    const status = saveStatus(body, id);
+    db.records[id] = { id, status, apply_status: "none", company: body.company, job_title: body.job_title };
+    return status === "pending" ? { status: 202, json: { ok: true, id, mode: "check", status } } : { status: 201, json: { ok: true, id, mode: "auto", status } };
+  };
+  net.backend["/api/records/:id/files/:name"] = (_body, u) => {
+    const [, , , id, , name] = u.pathname.split("/");
+    db.fileRequests.push({ id: Number(id), name });
+    const rec = db.records[id];
+    if (!rec) return { status: 404, json: { ok: false, error: "No such record" } };
+    if (rec.status !== "saved") return { status: 409, json: { ok: false, error: "nothing is filed yet: the record is pending" } };
+    return { status: 200, bytes: Buffer.from(`%PDF-1.4 ${name} of #${id}`) };
+  };
+  net.backend["/api/records/:id"] = (_body, u) => {
+    const id = u.pathname.split("/").pop();
+    const rec = db.records[id];
+    return rec ? { status: 200, json: { record: { ...rec } } } : { status: 404, json: { ok: false, error: "No such record" } };
+  };
+  net.backend["/api/applications"] = (body) => {
+    const application = { id: db.receipts.length + 1, ...body };
+    db.receipts.push(application);
+    const rec = db.records[body.record_id];
+    if (rec && body.outcome === "confirmed") Object.assign(rec, { apply_status: "applied", applied_by: body.submitted_by });
+    if (rec && body.outcome === "already-applied") Object.assign(rec, { apply_status: "applied", applied_by: "person" });
+    if (rec && body.outcome === "closed") Object.assign(rec, { apply_status: "cancelled", apply_reason: "closed" });
+    return { status: 201, json: { ok: true, application: { id: application.id } } };
+  };
+  return db;
+}
+
+// The fields of an ordinary first step, as APPLY_SCAN reports them.
+export const basicFields = (prefix = "f") => [
+  { id: `${prefix}1`, kind: "text", question: "First name", required: true },
+  { id: `${prefix}2`, kind: "text", question: "Last name", required: true },
+  { id: `${prefix}3`, kind: "email", question: "Email", required: true },
+  { id: `${prefix}4`, kind: "file", question: "Resume/CV", required: true, accept: ".pdf,.doc,.docx" }
+];
+
+// Applicant details for a test profile, none of them in its master resume.
+export const applicantDetails = {
+  apFirstName: "Anastasia",
+  apLastName: "Popescu",
+  apEmail: "anastasia.p@mail.example",
+  apPhoneCode: "+40",
+  apPhone: "711 222 333",
+  apCity: "Cluj-Napoca",
+  apCountry: "Romania",
+  apWorkAuth: "EU: yes",
+  apSponsorship: "EU: no",
+  apNoticePeriod: "30 days",
+  apSalary: "91000",
+  apSalaryCurrency: "EUR"
+};

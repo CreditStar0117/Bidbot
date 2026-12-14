@@ -102,7 +102,7 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
   - "yes" picks "Da";
   - a fuzzy option match is a guess, not allowed in automatic;
   - a protected question with no stored answer returns none.
-- [ ] 9.3 Generated answers:
+- [x] 9.3 Generated answers:
   - the request carries the question, the job description, the tailored and master resumes, and the length limit;
   - answers are cached per record and question;
   - they are marked generated;
@@ -113,7 +113,7 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
   - the answer fits the limit;
   - a second ask uses the cache;
   - turned off, a required open question goes to Needs you.
-- [ ] 9.4 Answering in Needs you stores the answer on the profile ("remember" on by default) and continues the job. Verify in the verify harness: after answering once, the next fixture form with the same question is filled automatically.
+- [x] 9.4 Answering in Needs you stores the answer on the profile ("remember" on by default) and continues the job. Verify in the verify harness: after answering once, the next fixture form with the same question is filled automatically.
 
 ## 10. Site adapters (phases 3–4)
 
@@ -137,7 +137,7 @@ Within a wave, 7.2's counts set the order.
 
 ## 11. Submission, queue, receipts and views (phase 3)
 
-- [ ] 11.1 The application queue and job states in `chrome.storage.local`:
+- [x] 11.1 The application queue and job states in `chrome.storage.local`:
   - an application tab in its own unfocused window;
   - a step's Apply switch in the Automation tab;
   - a plan ends when both its pairs and its queue are done;
@@ -147,7 +147,7 @@ Within a wave, 7.2's counts set the order.
   - three saved jobs, one held, queue two;
   - a restart while filling resumes;
   - the plan ends after the last application.
-- [ ] 11.2 Submit modes per site:
+- [x] 11.2 Submit modes per site:
   - automatic where an adapter exists, supervised otherwise;
   - the final check of design decision 13;
   - Approve;
@@ -158,7 +158,7 @@ Within a wave, 7.2's counts set the order.
   - each failed check sends the job to Needs you, naming the check;
   - three engine failures switch a site to supervised and notify;
   - three sign-ins in a row do not.
-- [ ] 11.3 Never twice:
+- [x] 11.3 Never twice:
   - `apply_status` is checked before opening;
   - `submitting` is written before the click;
   - a submit is never retried;
@@ -167,14 +167,14 @@ Within a wave, 7.2's counts set the order.
   Verify:
   - a worker restart in `submitting` never presses submit again;
   - a record already applied is skipped.
-- [ ] 11.4 Receipts:
+- [x] 11.4 Receipts:
   - `POST /api/applications` and the `applications` table;
   - `apply_status` with `applied_by`;
   - the confirmation screenshot from `captureVisibleTab`;
   - Needs-you and unconfirmed outcomes are stored too.
 
   Then lift 11.2's guard. Verify against a test database: a confirmed fixture application stores every field with its source, the files and the screenshot, and the record shows applied by BidBot.
-- [ ] 11.5 Needs you in the Job bid pane:
+- [x] 11.5 Needs you in the Job bid pane:
   - each job with its reason and Continue, plus an answer box for an unknown question;
   - the tab kept open, at most five;
   - a drafted email and the files for apply-by-email;
@@ -182,18 +182,18 @@ Within a wave, 7.2's counts set the order.
   - polling for the form after a sign-in.
 
   Verify in the verify harness: each situation from 8.5 is listed with its reason.
-- [ ] 11.6 Daily application cap (default 40) and at least one minute between submissions. Consents: processing ticked; marketing and talent-pool off unless allowed; attestation only when on. Verify with a fake clock and a consent fixture:
+- [x] 11.6 Daily application cap (default 40) and at least one minute between submissions. Consents: processing ticked; marketing and talent-pool off unless allowed; attestation only when on. Verify with a fake clock and a consent fixture:
   - the 41st application waits for the next day;
   - two submissions are at least 60 s apart;
   - each box is set as specified.
-- [ ] 11.7 The Job bid pane: queue, Needs you, waiting for approval, per-site modes, receipts, and Apply by hand. The dashboard shows each record's receipt. Verify in the verify harness against a stub backend, and in the dashboard.
-- [ ] 11.8 History entries and notifications count the applications. Verify:
+- [x] 11.7 The Job bid pane: queue, Needs you, waiting for approval, per-site modes, receipts, and Apply by hand. The dashboard shows each record's receipt. Verify in the verify harness against a stub backend, and in the dashboard.
+- [x] 11.8 History entries and notifications count the applications. Verify:
   - the entry lists each application's outcome;
   - the notification reads "31 saved, 4 held, 24 applied, 3 need you" for that case.
 
 ## 12. Docs
 
-- [ ] 12.1 README section on applying:
+- [x] 12.1 README section on applying:
   - modes and Needs you;
   - what BidBot never does: CAPTCHAs, accounts, codes, LinkedIn, Indeed;
   - where applicant details go;

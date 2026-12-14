@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Built for the tests, not saved from a site: a Greenhouse-style
+     application form as it appears inside an employer's iframe. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Job Application for Senior Data Engineer at Acme</title></head>
+<body>
+  <div id="application">
+    <form id="application_form" novalidate>
+      <div class="field"><label for="first_name">First Name <span class="asterisk">*</span></label><input id="first_name" name="job_application[first_name]" type="text" aria-required="true"></div>
+      <div class="field"><label for="last_name">Last Name <span class="asterisk">*</span></label><input id="last_name" name="job_application[last_name]" type="text" aria-required="true"></div>
+      <div class="field"><label for="email">Email <span class="asterisk">*</span></label><input id="email" name="job_application[email]" type="email" aria-required="true"></div>
+      <div class="field"><label for="phone">Phone</label><input id="phone" name="job_application[phone]" type="tel"></div>
+      <div class="field"><label for="resume">Resume/CV <span class="asterisk">*</span></label><input id="resume" name="job_application[resume]" type="file" accept=".pdf,.doc,.docx,.txt,.rtf" required><span id="resume_name"></span></div>
+      <div class="field"><label for="linkedin">LinkedIn Profile</label><input id="linkedin" name="job_application[answers][0]" type="text"></div>
+      <button id="submit_app" type="submit">Submit Application</button>
+    </form>
+  </div>
+  <div id="thanks" hidden><h2>Thank you for applying.</h2><p>Your application has been received.</p></div>
+  <pre id="received" hidden></pre>
+  <script>
+    window.__received = null;
+    const form = document.getElementById("application_form");
+    document.getElementById("resume").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      document.getElementById("resume_name").textContent = f ? f.name : "";
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = document.getElementById("resume").files[0];
+      window.__received = {
+        first: document.getElementById("first_name").value,
+        last: document.getElementById("last_name").value,
+        email: document.getElementById("email").value,
+        phone: document.getElementById("phone").value,
+        linkedin: document.getElementById("linkedin").value,
+        resume: f ? { name: f.name, type: f.type, text: await f.text() } : null
+      };
+      document.getElementById("received").textContent = JSON.stringify(window.__received);
+      form.hidden = true;
+      document.getElementById("thanks").hidden = false;
+    });
+  </script>
+</body>
+</html>

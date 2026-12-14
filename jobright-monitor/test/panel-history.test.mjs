@@ -90,6 +90,46 @@ try {
     assert.deepEqual(r, { focused: true, open: true, onAutomation: true, taken: true });
   });
 
+  await test("11.8 the entry counts the applications and lists each one's outcome", async () => {
+    const applied = {
+      ...history[0],
+      id: "r_apply",
+      planName: "Evening EU",
+      applications: [
+        { id: "j1", title: "Data Engineer", company: "Acme", host: "jobs.lever.co", outcome: "confirmed", reason: null },
+        { id: "j2", title: "Backend Engineer", company: "Beta", host: "boards.greenhouse.io", outcome: "needs-you", reason: "sign-in: the site asks you to sign in" },
+        { id: "j3", title: "Go Engineer", company: "Gamma", host: "apply.workable.com", outcome: "waiting-approval", reason: null },
+        { id: "j4", title: "SRE", company: "Delta", host: "jobs.ashbyhq.com", outcome: "closed", reason: "no longer accepting applications" }
+      ],
+      applyCapReached: [{ applicant: "Ana", cap: 40, at: at(9) }]
+    };
+    const r = await panel.run(async (entries) => {
+      const { $, until, text } = window.h;
+      window.__storage.history = entries;
+      $("openSettings").click();
+      $("subtab-automation").click();
+      const li = await until(() => $("runHistory").querySelector('li[data-id="r_apply"]'));
+      li.querySelector("summary").click();
+      return {
+        summary: text(li.querySelector("summary")),
+        head: text(li.querySelector(".run-apps-head")),
+        apps: [...li.querySelectorAll(".run-apps > li")].map((x) => x.innerText.replace(/\s+/g, " ").trim()),
+        outcomes: [...li.querySelectorAll(".run-app-outcome")].map((s) => s.className),
+        body: [...li.querySelectorAll(".run-body > p")].map(text)
+      };
+    }, [applied, ...history]);
+    assert.match(r.summary, /Evening EU done\s*10 saved, 1 held, 1 applied, 1 need you, 1 waiting for approval, Hipo blocked, application cap reached for Ana$/);
+    assert.equal(r.head, "Applications (4)");
+    assert.deepEqual(r.apps, [
+      "applied Data Engineer (Acme) · jobs.lever.co",
+      "needs you Backend Engineer (Beta) · boards.greenhouse.io sign-in: the site asks you to sign in",
+      "waiting for approval Go Engineer (Gamma) · apply.workable.com",
+      "closed SRE (Delta) · jobs.ashbyhq.com no longer accepting applications"
+    ]);
+    assert.ok(r.outcomes[0].includes("confirmed") && r.outcomes[1].includes("needs-you"));
+    assert.ok(r.body.includes("Application cap of 40 reached for Ana"), r.body.join(" | "));
+  });
+
   await panel.shot(path.join(shots, "bidbot-history.png"));
   await test("6.x no errors in the page", async () => {
     assert.deepEqual(panel.problems, []);

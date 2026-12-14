@@ -158,14 +158,39 @@
     </div>
   </section>
 
+  <!-- Applying: the queue saved jobs are applied from, what needs the
+       person, what waits for Approve, each site's mode, and the receipts. -->
   <section id="pane-bid" class="pane" role="tabpanel" aria-labelledby="tab-bid" hidden>
-    <p class="empty">
-      <strong>Job bid</strong> has no behaviour yet — this pane is the shell for it.
-    </p>
-    <p class="empty">
-      <span id="bidCount">0</span> job(s) collected so far are available to it,
-      with their description, company, title and URL already read.
-    </p>
+    <div class="form apply-pane">
+      <p id="applySummary" class="hint apply-summary">Nothing applied yet.</p>
+
+      <h3 class="form-section">Needs you <span id="needsCount" class="count">0</span></h3>
+      <ul id="needsList" class="plan-list apply-list"></ul>
+      <p id="needsEmpty" class="hint">Nothing needs you.</p>
+
+      <h3 class="form-section">Waiting for approval <span id="approvalCount" class="count">0</span></h3>
+      <ul id="approvalList" class="plan-list apply-list"></ul>
+      <p id="approvalEmpty" class="hint">Supervised sites wait here, filled, for Approve.</p>
+
+      <h3 class="form-section">Queue <span id="applyQueueCount" class="count">0</span></h3>
+      <ul id="applyQueueList" class="plan-list apply-list"></ul>
+      <p id="applyQueueEmpty" class="hint">Saved jobs from a plan step with Apply on join the queue.</p>
+
+      <h3 class="form-section">Saved jobs</h3>
+      <p class="hint"><span id="bidCount">0</span> job(s) in the list; those saved can be applied to by hand.</p>
+      <ul id="savedApplyList" class="plan-list apply-list"></ul>
+
+      <h3 class="form-section">Applied</h3>
+      <ul id="appliedList" class="plan-list apply-list"></ul>
+      <p id="appliedEmpty" class="hint">No applications yet.</p>
+
+      <h3 class="form-section">Sites</h3>
+      <p class="hint">Automatic submits once every check passes; supervised waits for Approve;
+        assist fills and leaves the submit to you. A site with no adapter is supervised.</p>
+      <ul id="siteModeList" class="plan-list apply-list site-modes"></ul>
+      <p id="siteModeEmpty" class="hint">Sites appear here once a job is applied on them.</p>
+      <p id="applyStatus" class="hint" hidden></p>
+    </div>
   </section>
 
   <!-- Opened by the "Settings" button on the Generate pane, not a top-level tab. -->
@@ -441,6 +466,15 @@
           Join employers' talent pools</label>
         <p class="hint">The consent to process the application itself is always given. Each site's
           mode — automatic, supervised or assist — is set in the Job bid pane.</p>
+
+        <h3 class="form-section">Other sites</h3>
+        <p class="hint">The common application sites (Greenhouse, Lever, Ashby, Workable,
+          SmartRecruiters, Teamtailor, Recruitee, Personio, BambooHR, Breezy, JOIN) can be filled
+          already. An employer's own careers site can be filled, supervised, once you allow it here.</p>
+        <div class="controls">
+          <button id="allowAllSites" type="button">Allow filling on other sites</button>
+          <span id="allowAllSitesStatus" class="hint"></span>
+        </div>
       </section>
 
       <!-- Plans, their schedule and routing. Each plan is saved on its own
@@ -464,6 +498,10 @@
         <p class="hint">Once this many resumes have been written for an applicant in a day — by a plan,
           Start or Manual — no more are written for them until midnight. Jobs are still collected; a
           later run writes them.</p>
+        <label class="field-label" for="applyCap">Daily application cap (per applicant)</label>
+        <input id="applyCap" type="number" min="1" max="1000" step="5" inputmode="numeric">
+        <p class="hint">Once this many applications have been submitted for an applicant in a day, later
+          saved jobs wait in the queue for the next day. Submissions are always at least a minute apart.</p>
         <p id="usageToday" class="hint usage-today"></p>
 
         <h3 class="form-section">Plans</h3>
