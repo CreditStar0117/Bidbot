@@ -14,11 +14,11 @@ A region SHALL have an ordered list of routing rules, each a set of title words 
 - **THEN** its resume is generated with the fallback profile
 
 ### Requirement: A routed job is handled entirely by its profile
-For a routed job, the duplicate check's applicant, the prompt, master resume, fixed summary and resume style used to generate, and the country tab it is saved under SHALL all come from the routed profile. The history SHALL show which profile each job used.
+For a routed job, the duplicate check's applicant, the prompt, master resume, fixed summary and resume style used to generate, the country tab it is saved under, and the applicant details, stored answers and application preferences used to apply SHALL all come from the routed profile. The history SHALL show which profile each job used.
 
 #### Scenario: Country tab follows the route
 - **WHEN** a job is routed to a profile whose country is "Romania"
-- **THEN** it is saved under the Romania tab and checked for duplicates against that profile's applicant
+- **THEN** it is saved under the Romania tab, checked for duplicates against that profile's applicant, and applied to with that profile's details and answers
 
 ### Requirement: Routing stays within one region
 A routing rule SHALL only name profiles of its own region, and saving a rule that names a profile of the other region SHALL be refused.

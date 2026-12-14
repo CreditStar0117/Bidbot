@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Defines bid plans — ordered steps of board, search titles and profile — the schedule that starts them without anyone at the panel, and the caps that bound what a plan may collect.
+Defines bid plans — ordered steps of board, search titles, profile and whether to apply — the schedule that starts them without anyone at the panel, and the caps that bound what a plan may collect.
 
 ## ADDED Requirements
 
 ### Requirement: A bid plan is an ordered list of steps
-A plan SHALL have a name, an enabled flag and an ordered list of steps. Each step SHALL name one board, one or more search titles, either one saved profile or "route by title", and a cap on new jobs (at most 50). Plans SHALL be created, edited and deleted under Settings → Automation.
+A plan SHALL have a name, an enabled flag and an ordered list of steps. Each step SHALL name one board, one or more search titles, either one saved profile or "route by title", a cap on new jobs (at most 50), and an Apply switch (on for a new step). Plans SHALL be created, edited and deleted under Settings → Automation.
 
 #### Scenario: One step covers a role family
 - **WHEN** a step names eJobs with the titles "software engineer", "frontend engineer", "backend engineer" and "full stack engineer"
@@ -26,6 +26,17 @@ Running a plan SHALL run each (step, title) pair in order as an ordinary run: th
 #### Scenario: Same posting under two titles
 - **WHEN** a posting titled "Senior Full Stack Software Engineer" is found while searching "software engineer" and again while searching "full stack engineer"
 - **THEN** it is visited and generated once
+
+### Requirement: A step can apply to the jobs it saves
+When a step's Apply switch is on, each job it saves with a resume that is not held SHALL join the plan's application queue as soon as it is saved. The queue SHALL be worked one job at a time, in its own tab, while later pairs keep collecting and generating. The plan SHALL end only when both its pairs and its application queue are done.
+
+#### Scenario: Apply on
+- **WHEN** a step with Apply on saves 12 jobs, 2 of them held for review
+- **THEN** the 10 others are applied to during the plan, and the 2 held jobs wait for approval
+
+#### Scenario: Apply off
+- **WHEN** a step with Apply off saves jobs
+- **THEN** they are saved with resumes only, and can be applied to later from the Job bid pane
 
 ### Requirement: A plan can be started by hand
 Each plan SHALL have a Run now control under Settings → Automation that runs it immediately, subject to the same one-run-at-a-time rule as a scheduled start.
@@ -65,3 +76,7 @@ A running plan SHALL continue after Chrome suspends and restarts the service wor
 #### Scenario: Worker restarted mid-plan
 - **WHEN** the service worker is restarted while step 3 is visiting jobs
 - **THEN** step 3's remaining queue is finished and step 4 starts next; steps 1 and 2 are not run again
+
+#### Scenario: Worker restarted during an application
+- **WHEN** the service worker is restarted while a form is being filled
+- **THEN** the application queue resumes, and the job being filled is checked for a submission before it is filled again
