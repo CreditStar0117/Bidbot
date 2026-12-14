@@ -63,7 +63,9 @@ const LABELS = [
   ["Are you bound by a non-compete agreement?", "non_compete"],
   ["I certify that the information in this application is true and complete", "attestation"],
   ["Keep my CV on file for future opportunities", "consent_talent_pool"],
-  ["Send me job alerts and news by email", "consent_marketing"]
+  ["Send me job alerts and news by email", "consent_marketing"],
+  ["Source", "heard_about"],
+  ["Do you have a public track record of open-source contributions?", null]
 ];
 
 // Ordinary questions that must never read as protected.
@@ -136,6 +138,22 @@ await test('9.2 12 years picks "10+"', () => {
   assert.deepEqual([r.value, r.source, r.confidence, r.allowed], ["10+", "option", "synonym", true]);
   assert.equal(A.matchOption(12, ["Less than 1 year", "1-5 years", "More than 10 years"]).option, "More than 10 years");
   assert.equal(A.matchOption(4, ["0-2 ani", "3-5 ani", "peste 5 ani"]).option, "3-5 ani");
+});
+
+await test("9.2 a notice period picks the option of the same length, never a shorter or longer one", () => {
+  const options = ["Available immediately", "1 week", "2 weeks", "3 weeks", "1 month", "2 months", "3 months or more"];
+  const pick = (a) => A.matchOption(a, options, { intent: "notice_period" })?.option ?? null;
+  assert.equal(pick("30 days"), "1 month");
+  assert.equal(pick("4 weeks"), "1 month");
+  assert.equal(pick("Immediately"), "Available immediately");
+  assert.equal(pick("120 days"), "3 months or more");
+  assert.equal(pick("45 days"), null, "not rounded either way");
+  // The profile's value fits no option: the person's own answer to the question does.
+  const details = { ...ctx().details, noticePeriod: "45 days" };
+  const field = { question: "Notice period / availability", kind: "dropdown", options };
+  assert.equal(ask(field, { details }).value, null);
+  const stored = ask(field, { details, answers: Applicant.parseAnswers("Q: Notice period / availability\nA: 2 months").answers });
+  assert.deepEqual([stored.value, stored.source, stored.allowed], ["2 months", "stored", true]);
 });
 
 await test('9.2 "yes" picks "Da"', () => {

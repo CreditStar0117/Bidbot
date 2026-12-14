@@ -562,8 +562,9 @@ Job bid tab:
 - **Automatic**: submits once the final check passes. The default for a site
   with an adapter: **Greenhouse** (job-boards.greenhouse.io,
   boards.greenhouse.io, their EU hosts, and their forms embedded in an
-  employer's page) and **Lever** (jobs.lever.co, jobs.eu.lever.co). To watch
-  the first few, set them to Supervised under **Sites**.
+  employer's page), **Lever** (jobs.lever.co, jobs.eu.lever.co), **Ashby**
+  (jobs.ashbyhq.com) and **Workable** (apply.workable.com). To watch the first
+  few, set them to Supervised under **Sites**.
 - **Supervised**: fills to the last step, then waits under **Waiting for
   approval**. **Approve** brings the tab forward and BidBot presses submit.
   The default for every other site.
@@ -643,32 +644,56 @@ The engine fills any form on its own; an adapter tells it only what it cannot
 guess for one site, and lets that site start automatic. An adapter ships only
 when the site's saved pages pass.
 
-Two ship: `apply-greenhouse.js` (a closed posting sends you back to the board
-with `?error=true`; the confirmation page) and `apply-lever.js` (Current
-location must be one of Lever's suggestions; the confirmation page). The rest
-of those forms — React-Select dropdowns, the country code beside the phone,
-the location box, uploads that replace their file box — the engine handles by
-itself.
+Four ship:
+- `apply-greenhouse.js`: a closed posting sends you back to the board with
+  `?error=true`; the confirmation page.
+- `apply-lever.js`: Current location must be one of Lever's suggestions; the
+  confirmation page.
+- `apply-ashby.js`: the "Autofill from resume" box is left alone (Ashby would
+  write over the answers); a group of checkboxes is one question; the location
+  field takes one of Ashby's suggestions; after submitting, the form gives way
+  to a success box in the employer's own words.
+- `apply-workable.js`: a closed posting sends you back to the job list with
+  `?not_found=true`; Workable's words after submitting.
+
+The rest of those forms the engine handles by itself:
+- React-Select dropdowns, the country code beside the phone, the location box;
+- uploads that replace their file box;
+- radios drawn over hidden ones (Workable);
+- a question in a label that points at nothing (Ashby);
+- a Submit button held disabled for a moment (Workable).
+
+SmartRecruiters has no adapter: its form sits behind a DataDome check, which
+BidBot does not answer, so it has not been saved or tried. It stays
+supervised; when the check shows, the job goes to Needs you.
 
 A saved page has no scripts, so its widgets do not work offline. `node
 test/live-ats.mjs [url …]` fills live forms with a made-up applicant and
-reports every field and the final check. It never submits: every request but
-a GET is failed, and an upload to the site's storage is answered on this
-machine, so the file never leaves it.
+reports every field and the final check. It never submits. Every request but
+a GET is failed, except a GraphQL query, which only reads (Ashby loads its
+form with one). An upload to the site's storage is answered on this machine,
+so the file never leaves it. Ashby saves each answer to its server as it is
+typed; on the live check those saves are failed too.
 
 Pages already saved from real sites, with scripts and personal details
-removed, are in `test/fixtures/apply/`: one posting per board under
-`postings/`, Greenhouse's and Lever's form, confirmation and closed pages, and
-an employer's own form under `vistulo/`. Each file's first comment says where
-it came from. `test/saved-pages.test.mjs` runs on them.
+removed, are in `test/fixtures/apply/`:
+- one posting per board under `postings/`;
+- Greenhouse's and Lever's form, confirmation and closed pages;
+- Ashby's and Workable's form and closed pages. Their confirmations show only
+  after a real application, so those two pages are built from each site's own
+  page code and words;
+- an employer's own form under `vistulo/`.
+
+Each file's first comment says where it came from. `test/saved-pages.test.mjs`
+and `test/adapters.test.mjs` run on them.
 
 1. Save every step of the site's form, its confirmation, and its
    already-applied and closed pages under `test/fixtures/apply/<site>/`, with
    no personal data in them.
 2. Write `apply-<site>.js`, which calls `BidbotApplyKit.use({ name, hosts, … })`
    with only what the site needs: `formRoot`, `steps`, `setters`, `kindOf`,
-   `dropZone`, `confirmation`, `alreadyApplied`, `closed`, `signIn`,
-   `assessment` (see the top of `content-apply-kit.js`).
+   `dropZone`, `ignore`, `groupOf`, `confirmation`, `alreadyApplied`,
+   `closed`, `signIn`, `assessment` (see the top of `content-apply-kit.js`).
 3. Add `{ name, hosts, file: "apply-<site>.js" }` to `ADAPTERS` in
    `applying.js`, so the file is put into frames BidBot injects the kit into.
 4. In `manifest.json`, add the hosts to `host_permissions`, and to the
@@ -1186,7 +1211,7 @@ to `0` — it is the only place the threshold appears.
 | `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
 | `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
-| `apply-greenhouse.js`, `apply-lever.js` | The site adapters, loaded after the kit on Greenhouse's and Lever's hosts: what only that site knows (its closed and confirmation pages; Lever's location box) |
+| `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups) |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`). `test/live-ats.mjs` checks the adapters on live forms, by hand, without submitting |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |

@@ -3,7 +3,9 @@
 // type as a person does (keydown, input, keyup) and give focus events in a
 // tab that is not focused; count a place as kept only once a suggestion is
 // picked; wait for an upload that replaces its file box; and treat a
-// "Country" combobox beside the phone as the phone's dial code.
+// "Country" combobox beside the phone as the phone's dial code. And what the
+// live Workable form showed: read a radio drawn over a hidden native one from
+// the ARIA radio around it, and wait for a Submit held disabled.
 import assert from "node:assert/strict";
 import { startBrowser } from "./browser.mjs";
 import { test, done } from "./harness.mjs";
@@ -59,8 +61,40 @@ try {
     assert.equal(await page.run(() => document.getElementById("phone").value), "416 555 0100");
   });
 
+  await test("8.2 a radio drawn over a hidden native one is read from the ARIA radio around it", async () => {
+    const scan = await open();
+    const eligible = field(scan, "Are you eligible to work in the EU?");
+    assert.deepEqual([eligible.kind, eligible.options], ["radio", ["YES", "NO"]]);
+    const r = await page.deliver({ type: "APPLY_FILL", fills: [{ id: eligible.id, value: "YES" }] });
+    assert.equal(r.results[0].kept, true, JSON.stringify(r.results[0]));
+    assert.equal(r.results[0].shown, "YES");
+    assert.deepEqual(await page.run(() => [window.__chosen.eligible, document.querySelector('[name="eligible"]').checked]), ["true", false], "the page holds YES; its native radio was unticked again");
+  });
+
   await test("8.2 nothing was submitted", async () => {
     assert.ok(!(await page.clicks()).some((c) => /type="submit"/.test(c)));
+  });
+
+  // Last: this one presses Submit, into a handler that stops it.
+  await test("8.1 a Submit held disabled for a moment is waited for, by the reading and by the press", async () => {
+    await open();
+    const hold = () =>
+      page.run(() => {
+        const b = document.querySelector('button[type="submit"]');
+        b.disabled = true;
+        setTimeout(() => (b.disabled = false), 700);
+      });
+    await hold();
+    const scan = await page.deliver({ type: "APPLY_SCAN" });
+    assert.equal(scan.steps.submit?.text, "Submit application");
+    await page.run(() => {
+      window.__submits = 0;
+      document.addEventListener("submit", (e) => { window.__submits++; e.preventDefault(); }, true);
+    });
+    await hold();
+    const step = await page.deliver({ type: "APPLY_STEP", which: "submit" });
+    assert.equal(step.pressed, true, step.error);
+    assert.equal(await page.run(() => window.__submits), 1);
   });
   for (const p of page.problems) console.log(`     page: ${p}`);
 } finally {

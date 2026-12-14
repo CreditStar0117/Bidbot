@@ -62,7 +62,9 @@ export const ADAPTERS = [
     hosts: ["job-boards.greenhouse.io", "boards.greenhouse.io", "job-boards.eu.greenhouse.io", "boards.eu.greenhouse.io"],
     file: "apply-greenhouse.js"
   },
-  { name: "lever", hosts: ["jobs.lever.co", "jobs.eu.lever.co"], file: "apply-lever.js" }
+  { name: "lever", hosts: ["jobs.lever.co", "jobs.eu.lever.co"], file: "apply-lever.js" },
+  { name: "ashby", hosts: ["jobs.ashbyhq.com"], file: "apply-ashby.js" },
+  { name: "workable", hosts: ["apply.workable.com"], file: "apply-workable.js" }
 ];
 
 export const adapterFor = (host) =>
