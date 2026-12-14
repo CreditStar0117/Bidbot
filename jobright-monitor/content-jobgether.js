@@ -85,6 +85,8 @@ function main() {
       staleTitleClass: false,
       // The company link is gone and only the logo's alt text was there.
       staleCompanyClass: !card?.querySelector(COMPANY) && !!company,
+      // Any work-type label on the card; the worker drops hybrid and on-site.
+      workplace: BidbotWorkplace.labelsIn(card),
       key: href || `${title}␟${company}`,
       foundAt: new Date().toISOString()
     };
@@ -330,6 +332,8 @@ function main() {
       descriptionHtml: el ? el.outerHTML : null,
       descriptionText: el ? textOf(el) : null,
       descriptionFound: !!el,
+      // jobLocationType TELECOMMUTE in the posting's structured data.
+      workplace: BidbotWorkplace.structured(),
       // The structured data was missing and the markup had to stand in.
       staleDetailClass: !structured && !!el
     };

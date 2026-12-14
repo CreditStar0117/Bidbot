@@ -218,6 +218,14 @@ function addDetail(key, detail) {
     return;
   }
 
+  // Remote only: the posting said hybrid or on-site, so nothing was written
+  // or sent for it. Says what gave it away, so a wrong call can be spotted.
+  if (detail.notRemote) {
+    li.classList.add("dropped");
+    li.appendChild(tag("job-note", notRemoteNote(detail.notRemote)));
+    return;
+  }
+
   // The POST outcome is the thing you actually need to see at a glance, so it
   // sits on the row rather than inside the collapsed block.
   // Generation runs before the save, so its outcome is reported first.
@@ -313,6 +321,26 @@ function addDetail(key, detail) {
   li.appendChild(box);
 }
 
+// "Not remote · hybrid per the description — “3 days a week in the office” ·
+// skipped". The quote is left off when it only repeats the kind.
+const WORKPLACE_NAMES = { hybrid: "hybrid", onsite: "on-site" };
+const WORKPLACE_SOURCES = {
+  label: "the posting's work type",
+  title: "the title",
+  location: "the location",
+  description: "the description"
+};
+
+function notRemoteNote({ workplace, via, text } = {}) {
+  const kind = WORKPLACE_NAMES[workplace] || "not remote";
+  const said = String(text || "").replace(/\s+/g, " ").trim();
+  const plain = said.toLowerCase().replace(/[^a-z]/g, "");
+  const quote =
+    said && plain !== kind.replace(/[^a-z]/g, "") ? ` — “${said.length > 80 ? `${said.slice(0, 79)}…` : said}”` : "";
+  const where = WORKPLACE_SOURCES[via] ? ` per ${WORKPLACE_SOURCES[via]}` : "";
+  return `Not remote · ${kind}${where}${quote} · skipped`;
+}
+
 function tag(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -363,7 +391,9 @@ chrome.runtime.onMessage.addListener((msg) => {
     syncButtons();
     queueEl.hidden = !s.draining && !s.pending && !s.collectorDown;
     queueEl.classList.toggle("warn", Boolean(s.collectorDown));
-    const tally = `${s.visited} read · ${s.generated} written · ${s.saved} saved · ${s.skipped} filtered out`;
+    const tally =
+      `${s.visited} read · ${s.generated} written · ${s.saved} saved · ${s.skipped} filtered out` +
+      ` · ${s.notRemote || 0} not remote`;
     // New cards wait for the collector rather than going through unchecked,
     // so this says why the list has stopped growing.
     queueEl.textContent = s.collectorDown

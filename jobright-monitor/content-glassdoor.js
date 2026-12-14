@@ -80,6 +80,8 @@ function main() {
       // prefix still matched.
       staleTitleClass: !link.matches('[data-test="job-title"]'),
       staleCompanyClass: false,
+      // Any work-type label on the card; the worker drops hybrid and on-site.
+      workplace: BidbotWorkplace.labelsIn(card),
       key: href || `${title}␟${company}`,
       foundAt: new Date().toISOString()
     };
@@ -282,6 +284,8 @@ function main() {
       descriptionHtml: el ? el.outerHTML : null,
       descriptionText: el ? textOf(el) : null,
       descriptionFound: !!el,
+      // jobLocationType TELECOMMUTE in the posting's structured data.
+      workplace: BidbotWorkplace.structured(),
       staleDetailClass: !block && !!el
     };
   }

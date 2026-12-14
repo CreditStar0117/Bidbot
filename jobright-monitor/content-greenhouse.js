@@ -64,10 +64,11 @@ function main() {
   // Blank in the panel: the same fallback background.js uses.
   const DEFAULT_SEARCH_TITLE = "data engineer";
 
-  // A job is kept when its location says remote, and is not a remote role
-  // tied to somewhere outside the United States — "Remote - Canada", "Remote,
-  // EMEA". One that names the US as well ("Remote - US or Canada") stays.
-  const REMOTE = /\bremote\b|\banywhere\b/i;
+  // A job is kept when its location says remote — and only remote: not
+  // "Hybrid - Remote" or "Remote or On-site, NYC" (workplace.js reads it) —
+  // and is not a remote role tied to somewhere outside the United States —
+  // "Remote - Canada", "Remote, EMEA". One that names the US as well
+  // ("Remote - US or Canada") stays.
   const US = /\bU\.?S\.?A?\b|united states|north america|americas/i;
   const ABROAD = new RegExp(
     "\\b(canada|mexico|brazil|argentina|colombia|chile|peru|latam|latin america|" +
@@ -112,7 +113,7 @@ function main() {
 
   function remoteInUs(locationName) {
     const where = String(locationName || "");
-    if (!REMOTE.test(where)) return false;
+    if (BidbotWorkplace.classify(where) !== "remote") return false;
     return US.test(where) || !ABROAD.test(where);
   }
 
@@ -143,6 +144,8 @@ function main() {
       title,
       company: company || null,
       href,
+      // Read again by the worker, with the description, for remote only.
+      location: item.location?.name || null,
       // Read with the list, so background.js need not open the page.
       prefetched,
       staleTitleClass: false,

@@ -6,7 +6,11 @@
 // keeps the jobs whose title matches.
 //
 //   GET /api/jobsLight -> [{ name, company, jobUrl, isPaused, activeFrom,
-//                             actualCity, language }]
+//                             actualCity, language,
+//                             workplace: "remote" | "hybrid" | "office" }]
+//
+// The feed cannot be asked for remote jobs only; workplace goes along with
+// each card and the worker drops the hybrid and office ones.
 //
 // A posting is /jobs/<jobUrl>, rendered in the browser; the kit waits for its
 // description and reads it with the generic fallbacks.
@@ -38,7 +42,8 @@
         title: j.name,
         company: j.company,
         href: `${location.origin}/jobs/${encodeURIComponent(j.jobUrl)}`,
-        location: j.actualCity || j.cityCategory || ""
+        location: j.actualCity || j.cityCategory || "",
+        workplace: j.workplace || null
       }));
     },
 

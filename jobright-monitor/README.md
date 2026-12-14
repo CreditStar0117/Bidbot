@@ -8,6 +8,9 @@ It reads US boards (Jobright, Dice, Glassdoor, Built In, Jobgether, Himalayas,
 Greenhouse) and EU boards (BestJobs, DevJob.ro, eJobs, Hipo, RemJobs,
 FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
 
+**Only remote jobs are fetched.** Hybrid and on-site jobs are dropped on every
+board — see [Remote only](#remote-only).
+
 ## What it does
 
 1. **Opens the page.** Pressing **Start** finds an open recommendations tab or
@@ -15,9 +18,10 @@ FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
 2. **Extracts each card.** Every element whose `data-index` is a number is
    treated as a card; inside it the extension reads the `h2` job title, the
    company name, and the link URL.
-3. **Streams to the panel.** Each card that clears the filter below is pushed
-   to the panel the instant it does. Nothing is collected up and dumped at the
-   end.
+3. **Streams to the panel.** Each card that clears the filters below is
+   pushed to the panel the instant it does. Nothing is collected up and dumped
+   at the end. A card whose board marks it hybrid or on-site never gets there
+   ([Remote only](#remote-only)).
 4. **Filters out what the collector already has.** Every card found is a
    candidate, not yet a caught item: `/get-item` is asked about it by company
    and title, and one the collector already holds is dropped outright — never
@@ -25,7 +29,9 @@ FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
    to the collector.**
 5. **Visits each survivor.** Opened in its own tab, switched to, and read. If
    the posting's origin links to `https://www.linkedin.com` the tab is closed
-   and the job is dropped; otherwise the description block is read out.
+   and the job is dropped; otherwise the description block is read out. A
+   posting that turns out hybrid or on-site is dropped here, before any
+   resume is written for it.
 6. **Builds a resume and a cover letter.** The description goes to OpenAI with
    the prompt set under **ChatGPT setting**. The answer is JavaScript — a `resume`
    object baked into the resume template as a static, script-free page, and
@@ -33,6 +39,59 @@ FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
 7. **POSTs it** — but only if the resume built. Each job whose resume and
    cover letter came back is sent to `http://localhost:4500/save-data`; one
    whose generation failed is left unsaved, and retried on the next run.
+
+## Remote only
+
+Every run fetches remote jobs only. Two layers make sure of it.
+
+**1. Each board's search asks for remote jobs**, wherever the board can:
+
+| Board | How its search is kept to remote |
+|---|---|
+| Dice | `filters.workplaceTypes=Remote` |
+| Glassdoor | `remoteWorkType=1` |
+| Built In | `/jobs/remote` (its "Fully Remote" filter) |
+| Jobgether, Himalayas | remote-only boards |
+| Greenhouse | the job's location must say remote (and nothing else — see below) |
+| eJobs | its remote list, `/locuri-de-munca/remote/<title>` |
+| Hipo | its **Remote** filter, `/cautajobfiltre/Toate-Domeniile/Toate-Orasele/Remote/<title>` |
+| RemJobs | `workplace=remote` on its API |
+| FirstEngineer | `remote=remote` |
+| Jobright, BestJobs, DevJob.ro | no filter to ask for — every card carries its work type instead |
+
+**2. Every job is checked against what the board says** (`workplace.js`,
+shared by every board's tab and the worker):
+
+- **The card, as it arrives** — its work-type label (Jobright's chip,
+  Built In's "Remote or Hybrid", BestJobs' `workMode`, DevJob's `workplace`,
+  RemJobs' `workplace`, FirstEngineer's tag), its title ("Data Engineer
+  (Hybrid)") and its location. A card that says hybrid or on-site is dropped
+  like a duplicate: never listed, never stored, never opened. The queue line
+  counts them: `· 12 not remote`.
+- **The posting, once read** — its own work-type field (Jobright's
+  `workModel`, eJobs' *Mod de lucru*, BestJobs' `remote`/`partialRemote`,
+  Built In's header), its `JobPosting` structured data, and what the
+  description requires: "3 days a week in the office", "this is a hybrid
+  role", "Work type: On-site", "must be able to work onsite", "within
+  commuting distance". The row says why, e.g. *Not remote · hybrid per the
+  description — "3 days a week in the office" · skipped*, and no resume is
+  written or sent.
+
+What counts:
+
+- **Anything that says hybrid or on-site wins.** A job labelled remote whose
+  description asks for office days is dropped.
+- **A label that offers remote beside hybrid or office is not remote**:
+  Built In's "Remote or Hybrid" and "In-Office or Remote" are dropped. To keep
+  them, set `MIXED_IS_REMOTE = true` at the top of `workplace.js`. A place
+  beside remote ("Remote or New York" on Dice) is not a work type and is kept.
+- **Only requirements count in a description.** "Hybrid cloud", "occasional
+  on-site visits", "our offices in London" do not make a job hybrid.
+- **A job nothing speaks for is kept** — it came from a remote search.
+
+Jobright's recommend page has no search to filter: it shows what your
+Jobright job preferences ask for. Setting the work model there to remote only
+means fewer of its cards are dropped here.
 
 ## What matches what
 
@@ -151,7 +210,9 @@ li[data-test="jobListing"]                             <- the card
 
 Start opens Built In's remote search for the typed title, narrowed to the
 United States (`builtinSearchUrl` in `background.js`), and
-`content-builtin.js` reads it.
+`content-builtin.js` reads it. That search also lists "Remote or Hybrid" and
+"In-Office or Remote" jobs; their label is read beside the house icon on the
+card and they are dropped ([Remote only](#remote-only)).
 
 ```
 [data-id="job-card"]                  <- the card (id job-card-<job id>)
@@ -204,8 +265,9 @@ not answer, the job links on the page stand in.
 Greenhouse is one job board per company, with no public search across them.
 `content-greenhouse.js` reads the companies listed in `BOARDS` at the top of
 that file through Greenhouse's public Job Board API, keeps the jobs whose
-title matches the search and whose location is remote and not tied to
-somewhere outside the US, and streams them newest first. A title matches when
+title matches the search and whose location is remote — only remote: not
+"Remote or Hybrid - NYC" — and not tied to somewhere outside the US, and
+streams them newest first. A title matches when
 it holds the search words in order, each a whole word, with at most one other
 word between two of them, the last allowed to run on: "data engineer" takes
 "Data Engineering Lead" and "Data/ML Engineer" but not "Data Center Electrical
@@ -229,12 +291,12 @@ boards, all searched by the job title typed under the picker:
 
 | Board | What is read | Postings |
 |---|---|---|
-| BestJobs (Romania) | its JSON API, 24 a page, by cursor (`location[]=romania`); the cards the page embeds if the API does not answer | `.job-description` |
-| DevJob.ro | the whole public feed (`/api/jobsLight`) once, newest first; paused jobs and jobs written for another language than English or Romanian are left out | read by the generic fallbacks (the page renders in the browser) |
-| eJobs | the live results page: scrolled until no card is added, then **Next** pressed | `.jobs-show-main-description__content` |
-| Hipo | its server-rendered result pages, 20 a page, following `rel="next"` | `#anunt-content` |
-| RemJobs (Europe) | its JSON API with `region=europe`, 15 a page; closed jobs skipped | read by the generic fallbacks |
-| FirstEngineer | its server-rendered result pages, 25 a page | `.desc`, else its `JobPosting` structured data |
+| BestJobs (Romania) | its JSON API, 24 a page, by cursor (`location[]=romania`); the cards the page embeds if the API does not answer. No remote filter: each card's `workMode` is checked | `.job-description`; work mode from `job.remote` / `job.partialRemote` |
+| DevJob.ro | the whole public feed (`/api/jobsLight`) once, newest first; paused jobs and jobs written for another language than English or Romanian are left out. Each job's `workplace` is checked | read by the generic fallbacks (the page renders in the browser) |
+| eJobs | its remote list (`/locuri-de-munca/remote/<title>`), live: scrolled until no card is added, then **Next** pressed | `.jobs-show-main-description__content`; work mode from *Mod de lucru* |
+| Hipo | its **Remote**-filtered result pages (`/cautajobfiltre/…/Remote/<title>`), 20 a page, following `rel="next"` | `#anunt-content` |
+| RemJobs (Europe) | its JSON API with `region=europe&workplace=remote`, 15 a page; closed jobs skipped | read by the generic fallbacks |
+| FirstEngineer | its server-rendered result pages with `remote=remote`, 25 a page; each card's work tag is checked | `.desc`, else its `JobPosting` structured data |
 
 Every request is made from the board's own tab, one at a time with a pause, so
 it carries your session and passes the site's bot checks the way your own
@@ -304,14 +366,17 @@ bold; every other tag, and a tag with any attribute, stays visible text.
 1. Write `content-<key>.js`: an immediately-run function that calls
    `BidbotEuKit.run({ key, name, isListPage, pages, detail })` —
    `pages(ctx)` is an async generator yielding arrays of
-   `{ title, company, href, location }`; `detail.selectors` lists where a
-   posting's description sits. `content-hipo.js` (fetched pages) and
+   `{ title, company, href, location, workplace }`; `detail.selectors` lists
+   where a posting's description sits, and `detail.workplace()` (optional)
+   returns its work-type label. Ask the board's search for remote jobs if it
+   can, and pass whatever work type a card carries as `workplace`. `content-hipo.js` (fetched pages) and
    `content-remjobs.js` (a JSON API) are short examples.
 2. `background.js` → `SOURCES`: add `{ name, region: "EU", url, patterns,
    script: [EU_KIT, "content-<key>.js"] }`, and a search URL in `sourceUrl`
    if the board has one.
 3. `manifest.json`: the host under `host_permissions`, and a
-   `content_scripts` entry with `["content-eu-kit.js", "content-<key>.js"]`.
+   `content_scripts` entry with
+   `["workplace.js", "content-eu-kit.js", "content-<key>.js"]`.
 4. `sidepanel.html`: an `<option>` in the Europe group; `sidepanel.js`: the
    key in `SOURCE_NAMES`, `EU_SOURCES` and `SOURCE_OPENING`.
 5. Reload the extension.
@@ -320,7 +385,8 @@ bold; every other tag, and a tag with any attribute, stays visible text.
 
 Every row is a job the collector did **not** already have — duplicates are
 filtered out before the list, so they never appear. Each row carries the title,
-company and link, then its outcome: saved, dropped as LinkedIn, or not sent.
+company and link, then its outcome: saved, dropped as LinkedIn, dropped as not
+remote (with what gave it away), or not sent.
 Expanding it shows:
 
 | | |
@@ -785,6 +851,7 @@ to `0` — it is the only place the threshold appears.
 | File             | Role |
 |------------------|------|
 | `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
+| `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
 | `content-dice.js` | The same for dice.com: cards, later pages by fetch, the job page |
 | `content-glassdoor.js` | The same for glassdoor.com: cards, "Show more jobs", the job page |
