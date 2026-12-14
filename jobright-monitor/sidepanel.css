@@ -694,6 +694,7 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .form .field-label:first-child { margin-top: 0; }
 
 .form input[type="text"],
+.form input[type="number"],
 .form input[type="password"],
 .form input[type="tel"],
 .form input[type="url"],
@@ -803,3 +804,98 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .profile-save-as { flex-wrap: nowrap; align-items: stretch; }
 .profile-save-as input[type="text"] { flex: 1 1 auto; min-width: 0; }
 .profile-save-as button { flex: none; }
+
+/* ==========================================================================
+   Automation: plans, their steps, the schedule and routing
+   ========================================================================== */
+
+.automation-status {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--fg-soft);
+  background: var(--sunken);
+  border-radius: var(--radius-sm);
+}
+.automation-status.live { color: var(--accent); }
+
+.next-run { margin-top: 6px; }
+.next-run[hidden] { display: none; }
+
+.plan-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.plan-list li {
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.plan-list li:hover { background: var(--surface); }
+.plan-head { display: flex; align-items: baseline; gap: 8px; }
+.plan-name { font-weight: 600; font-size: 12.5px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.plan-badge {
+  flex: none;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  border-radius: var(--pill);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.plan-badge.on { background: var(--ok-soft); color: var(--ok); }
+.plan-summary { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.plan-list .controls { margin-top: 7px; }
+.plan-list .controls button { padding: 4px 9px; font-size: 11.5px; }
+#planListEmpty[hidden], #planStatus[hidden], .plan-editor[hidden], .plan-errors[hidden] { display: none; }
+
+.plan-editor {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent-soft) 35%, transparent);
+}
+
+.day-picker { display: flex; flex-wrap: wrap; gap: 4px; }
+.day-picker label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  background: var(--surface);
+  cursor: pointer;
+}
+.day-picker input { margin: 0; accent-color: var(--accent); }
+
+.plan-steps { margin: 4px 0 8px; padding: 0; list-style: none; counter-reset: step; }
+.plan-step {
+  position: relative;
+  margin-bottom: 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  counter-increment: step;
+}
+.plan-step:hover { background: var(--surface); }
+.plan-step-title { font-size: 11.5px; font-weight: 600; color: var(--fg-soft); }
+.plan-step-title::before { content: "Step " counter(step); }
+.plan-step .field-label { margin-top: 8px; }
+.plan-step textarea { min-height: 52px; }
+.plan-step .controls { margin-top: 8px; }
+.plan-step .controls button { padding: 3px 8px; font-size: 11px; }
+
+.routing-rules .plan-step-title::before { content: "Rule " counter(step); }
+#routingDefaults[hidden], #routingStatus[hidden], #routingErrors[hidden] { display: none; }
+
+.plan-errors {
+  margin: 10px 0 0;
+  padding: 8px 10px 8px 24px;
+  font-size: 11.5px;
+  color: var(--err);
+  background: var(--err-soft);
+  border-radius: var(--radius-sm);
+}
+
+.controls[hidden] { display: none; }

@@ -28,8 +28,8 @@ A routing rule SHALL only name profiles of its own region, and saving a rule tha
 - **THEN** the rule is not saved and the message names both regions
 
 ### Requirement: The EU templates ship default routing
-Loading an EU template SHALL offer default EU rules: "data engineer", "big data", "etl", "data platform" and "analytics engineer" route to "EU · Data engineer", and the fallback is "EU · Full stack". This SHALL apply only once both profiles are saved under those names.
+EU routing never edited SHALL offer default rules: "data engineer", "big data", "etl", "data platform" and "analytics engineer" route to the profile saved from the "EU · Data engineer" template, and the fallback is the profile saved from "EU · Full stack". This SHALL apply only once a profile has been saved from each of the two templates; a profile SHALL record which template it was loaded from, since a template's own name cannot be saved over.
 
 #### Scenario: Defaults after saving both templates
-- **WHEN** both EU templates have been saved as profiles and EU routing is opened
-- **THEN** the default rules are listed and can be edited or removed
+- **WHEN** a profile has been saved from each EU template, as "Ana EU data" and "Ana EU full stack", and EU routing is opened
+- **THEN** the default rules send data titles to "Ana EU data" with "Ana EU full stack" as the fallback, and can be edited or removed

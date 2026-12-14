@@ -7,6 +7,10 @@
 // here read. See the "Remote only" section below.
 import "./workplace.js";
 
+// Bid plans, their schedule and title routing: the rules, kept free of
+// chrome.* so the tests run the same file. See "Bid plans" below.
+import * as Auto from "./automation.js";
+
 const ORIGINS = ["https://jobright.ai", "https://www.jobright.ai"];
 const TARGET = `${ORIGINS[0]}/jobs/recommend`;
 const RECOMMEND_PATTERNS = ORIGINS.map((o) => `${o}/jobs/recommend*`);
@@ -481,6 +485,11 @@ const PROFILE_DEFAULTS = {
   // lets the model write it, as before.
   fixedSummary: "",
 
+  // The shipped template this profile was loaded from, if any — set by Load
+  // and kept by Save. Templates cannot be saved under their own names, so
+  // this is how the default EU routing finds the profiles made from them.
+  template: "",
+
   prompt: [
     "You are an expert resume writer. Given the job description and the master",
     "resume below, write a tailored resume and a cover letter for the job.",
@@ -573,7 +582,7 @@ async function readPreset(file) {
 
 async function templateFields(name) {
   const spec = PROFILE_TEMPLATES[name];
-  const fields = {};
+  const fields = { template: name };
   for (const [key, value] of Object.entries(spec)) {
     fields[key] = value && typeof value === "object" ? await readPreset(value.file) : value;
   }
@@ -965,7 +974,11 @@ async function markRunDone() {
 // an alarm firing for no one.
 async function resumeRun() {
   const { run } = await chrome.storage.session.get("run");
-  if (!run?.active) {
+  // A plan between two of its steps owes no job, and still has to be woken to
+  // start the next one.
+  const plan = await getPlanRun();
+  const planOn = plan?.status === "running";
+  if (!run?.active && !planOn) {
     await chrome.alarms.clear(RUN_ALARM);
     return;
   }
@@ -974,7 +987,8 @@ async function resumeRun() {
   const { jobs = [] } = await chrome.storage.local.get("jobs");
   const owed = jobs.filter((job) => job.href && !job.detail && !queued.has(job.key));
   if (!owed.length) {
-    await markRunDone();
+    if (planOn) pumpPlan();
+    else await markRunDone();
     return;
   }
 
@@ -1100,7 +1114,7 @@ const loadClaims = () =>
 async function claimOf(job) {
   const company = companyKey(job.company);
   if (!company) return null;
-  const profile = await getProfile();
+  const profile = await profileForJob(job);
   return `${String(profile?.applicant || "").trim().toLowerCase()}␟${company}`;
 }
 
@@ -1126,18 +1140,24 @@ async function drainChecks() {
 
   try {
     await loadClaims();
+    await getPlanRun();
 
     while (checkQueue.length) {
       const signal = runSignal();
       if (signal?.aborted) break;
 
-      // The list is full; further candidates are not worth asking about.
-      if (acceptedCount >= MAX_STORED) {
+      // The list is full — or, in a plan, the step's cap is reached; further
+      // candidates are not worth asking about.
+      if (acceptedCount >= acceptLimit()) {
         checkQueue.length = 0;
         break;
       }
 
       const job = checkQueue.shift();
+      // In a plan, which step and title found it and which profile it is
+      // written with — set before the claim, which is scoped to that
+      // profile's applicant.
+      await stampJob(job);
 
       // Hybrid or on-site by its own card. Asked before anything else: it
       // needs no collector and no claim, and a job that is not remote must
@@ -1145,6 +1165,7 @@ async function drainChecks() {
       const card = cardVerdict(job);
       if (card.remote === false) {
         notRemoteCount++;
+        await note(job, "notRemote");
         console.log(`[jobright] not remote (${card.workplace}, ${card.via} "${card.text}"): ${job.title} — ${job.company || "?"}`);
         queueStatus();
         continue;
@@ -1155,6 +1176,7 @@ async function drainChecks() {
       const claim = await claimOf(job);
       if (claim && claimed.has(claim)) {
         skippedCount++;
+        await note(job, "duplicates");
         queueStatus();
         continue;
       }
@@ -1200,6 +1222,7 @@ async function drainChecks() {
       // queue rather than inside it: nothing is fetched and nothing is spent.
       if (check.exists) {
         skippedCount++;
+        await note(job, "duplicates");
         queueStatus();
         continue;
       }
@@ -1214,11 +1237,12 @@ async function drainChecks() {
       acceptedCount++;
       await addJob(job);
       broadcast({ type: "JOB_ADDED", job });
+      await countAccepted(job);
 
       // A check that failed rides along, so the panel can say the job was
       // saved without a working duplicate check.
       enqueue(check.error ? { ...job, checkError: check.error } : job);
-      tellFeed({ type: "ACCEPTED", count: acceptedCount });
+      tellFeed({ type: "ACCEPTED", count: feedAcceptedCount() });
     }
   } finally {
     release();
@@ -1226,6 +1250,7 @@ async function drainChecks() {
     // Only meaningful while the filter is running and waiting on it.
     collectorDown = null;
     queueStatus();
+    pumpPlan();
   }
 }
 
@@ -1295,6 +1320,7 @@ async function drain() {
         }
         if (check.exists) {
           skippedCount++;
+          await note(job, "duplicates");
           const detail = { ok: true, duplicate: true };
           await updateJob(job.key, { detail });
           broadcast({ type: "JOB_DETAIL", key: job.key, detail });
@@ -1319,6 +1345,7 @@ async function drain() {
         if (posting.remote === false) {
           detail.notRemote = notRemoteOf(posting);
           notRemoteCount++;
+          await note(job, "notRemote");
         }
       }
 
@@ -1326,9 +1353,14 @@ async function drain() {
       // the closed tab, with nothing read and nothing sent.
       if (saveEnabled && detail.ok && !detail.isLinkedIn && !detail.notRemote) {
         queueStatus({ current: `${job.title} — writing resume` });
-        const profile = await getProfile();
-        detail.resume = await generateResume(profile, detail, signal);
-        if (detail.resume.ok) generatedCount++;
+        const profile = await profileForJob(job);
+        detail.resume = profile
+          ? await generateResume(profile, detail, signal)
+          : { ok: false, error: `the profile "${job.profileName}" this job was routed to is no longer saved` };
+        if (detail.resume.ok) {
+          generatedCount++;
+          await note(job, "generated");
+        }
 
         // Nothing is sent unless the resume actually built. A job that fails
         // here is deliberately left unsaved rather than stored half-done —
@@ -1361,6 +1393,14 @@ async function drain() {
         job.claim = null;
       }
 
+      // The run's history: saved, or why not.
+      if (detail.save?.ok) await note(job, "saved");
+      else if (!detail.ok) await note(job, "failed", detail.error || "the posting could not be read");
+      else if (detail.resume && !detail.resume.ok && !detail.resume.skipped) await note(job, "failed", detail.resume.error);
+      else if (detail.resume?.skipped) await note(job, "failed", detail.resume.error);
+      else if (detail.save && !detail.save.ok && !detail.save.duplicate) await note(job, "failed", detail.save.error);
+      else if (detail.save?.duplicate) await note(job, "duplicates");
+
       visitedCount++;
       await updateJob(job.key, { detail, claim: job.claim });
       broadcast({ type: "JOB_DETAIL", key: job.key, detail });
@@ -1374,6 +1414,7 @@ async function drain() {
     release();
     draining = false;
     queueStatus({ drained: true });
+    pumpPlan();
   }
 }
 
@@ -1424,7 +1465,7 @@ function describeFetchError(err, url) {
 // and the caller waits for the collector rather than guessing.
 async function checkExisting(job, signal) {
   try {
-    const profile = await getProfile();
+    const profile = await profileForJob(job);
     const { res, data } = await postJson(
       CHECK_ENDPOINT,
       {
@@ -2675,6 +2716,749 @@ async function visitJob(job, signal) {
 }
 
 // ---------------------------------------------------------------------------
+// Bid plans
+//
+// A plan is an ordered list of steps — a board, the titles to search there, the
+// profile to write with or "route by title", a cap on new jobs — run as the
+// (step, title) pairs it expands to, one after another, each through
+// startFeed exactly as if Start had been pressed with that board and title.
+// A pair is over when its board has said its harvest is complete and both
+// queues are empty; only then does the next one start, so two pairs never
+// share the board tab or the queues.
+//
+// What is running is written down in storage.session, beside the run the
+// watchdog already resumes: a worker taken mid-plan comes back on the next
+// alarm, finishes the pair that was running (its jobs are still owed in the
+// list) and goes on with the next. Finished pairs are never run again.
+//
+// A card met under two titles of one step is read once: the filter's
+// `checked` set outlives a pair, and /get-item guards across runs.
+// ---------------------------------------------------------------------------
+
+// A board that has said nothing for this long, with nothing left in either
+// queue, has ended its pair whether or not it said so.
+const PAIR_IDLE_MS = 10 * 60 * 1000;
+// A history entry is kept per run, the last this many.
+const MAX_HISTORY = 60;
+
+// Until the safety work of phase 2 is in (task 4.4), plans run only when Run
+// now is pressed: no slot alarm is set and nothing starts on its own.
+const SCHEDULE_ON = false;
+const PLAN_ALARM = "plan-slot";
+
+const AUTOMATION_DEFAULTS = {
+  // No scheduled start while paused; Run now still works.
+  paused: false,
+  // A slot missed because Chrome was closed or asleep still runs this long
+  // after its time.
+  graceMinutes: Auto.DEFAULT_GRACE_MINUTES,
+  // Routing by region: { EU: { rules: [{ words, profile }], fallback } }.
+  routing: {}
+};
+
+async function getAutomation() {
+  const { automation } = await chrome.storage.local.get("automation");
+  return { ...AUTOMATION_DEFAULTS, ...(automation || {}) };
+}
+
+async function setAutomation(patch) {
+  const next = { ...(await getAutomation()), ...patch };
+  next.paused = !!next.paused;
+  const grace = Math.trunc(Number(next.graceMinutes));
+  next.graceMinutes = Number.isFinite(grace) && grace >= 0 && grace <= 24 * 60 ? grace : Auto.DEFAULT_GRACE_MINUTES;
+  await chrome.storage.local.set({ automation: next });
+  await armSchedule();
+  return next;
+}
+
+async function getPlans() {
+  const { plans = [] } = await chrome.storage.local.get("plans");
+  return plans.map(Auto.normalizePlan);
+}
+
+// What a plan is checked against: the boards, the saved profiles and routing.
+async function planContext() {
+  const sources = Object.fromEntries(
+    Object.entries(SOURCES).map(([key, s]) => [
+      key,
+      { name: s.name, region: s.region, script: s.script, searchable: sourceUrl(key, "x") !== null }
+    ])
+  );
+  return { sources, profiles: await getSavedProfiles(), routing: (await getAutomation()).routing };
+}
+
+const planErrorText = (errors) => errors.map((e) => e.message).join("; ");
+
+async function savePlan(input) {
+  const plan = Auto.normalizePlan(input);
+  const errors = Auto.validatePlan(plan, await planContext());
+  if (errors.length) return { ok: false, errors, error: planErrorText(errors) };
+
+  const plans = await getPlans();
+  const i = plans.findIndex((p) => p.id === plan.id);
+  const before = i === -1 ? null : plans[i];
+  if (i === -1) plans.push(plan);
+  else plans[i] = plan;
+  await chrome.storage.local.set({ plans });
+
+  // A plan switched on, or given new times, owes nothing for the slots that
+  // came before: its schedule counts from now.
+  const rescheduled =
+    !before || (plan.enabled && !before.enabled) || JSON.stringify(before.schedule) !== JSON.stringify(plan.schedule);
+  if (rescheduled) await setScheduleMark(plan.id, Date.now());
+
+  await armSchedule();
+  return { ok: true, plan, plans };
+}
+
+async function deletePlan(id) {
+  const plans = (await getPlans()).filter((p) => p.id !== id);
+  await chrome.storage.local.set({ plans });
+  const { scheduleMarks = {} } = await chrome.storage.local.get("scheduleMarks");
+  delete scheduleMarks[id];
+  await chrome.storage.local.set({ scheduleMarks });
+  await armSchedule();
+  return { ok: true, plans };
+}
+
+// Routing for one region, checked against the saved profiles: a rule may only
+// send a job to a profile of its own region.
+async function saveRouting(region, input) {
+  region = region === "EU" ? "EU" : "US";
+  const routing = Auto.normalizeRouting(input);
+  const errors = Auto.validateRouting(region, routing, await getSavedProfiles());
+  if (errors.length) return { ok: false, errors, error: errors.join("; ") };
+  const automation = await getAutomation();
+  await setAutomation({ routing: { ...automation.routing, [region]: routing } });
+  return { ok: true, ...(await automationState()) };
+}
+
+const pickAutomation = (patch) =>
+  Object.fromEntries(["paused", "graceMinutes"].filter((k) => patch?.[k] !== undefined).map((k) => [k, patch[k]]));
+
+// Everything the Automation tab shows, in one answer.
+async function automationState() {
+  const automation = await getAutomation();
+  const saved = await getSavedProfiles();
+  const run = await getPlanRun();
+  const { sources } = await planContext();
+  return {
+    ok: true,
+    plans: await getPlans(),
+    paused: automation.paused,
+    graceMinutes: automation.graceMinutes,
+    scheduleOn: SCHEDULE_ON,
+    nextStart: await nextScheduledStart(),
+    running: planOn(run)
+      ? { planId: run.planId, planName: run.planName, index: run.index, pairs: run.pairs.length, startedAt: run.startedAt }
+      : null,
+    routing: {
+      US: Auto.routingFor(automation.routing, "US", saved),
+      EU: Auto.routingFor(automation.routing, "EU", saved)
+    },
+    sources,
+    profiles: Object.entries(saved)
+      .map(([name, p]) => ({ name, region: p.region === "EU" ? "EU" : "US" }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  };
+}
+
+// ---- the running plan ------------------------------------------------------
+
+// Mirrored in memory so every reader in this worker shares one object: a
+// field changed by one handler is seen by the next without a reload, and each
+// write persists that same object.
+let planRunCache; // undefined until read in this worker; null when none
+
+async function getPlanRun() {
+  if (planRunCache === undefined) {
+    const { planRun = null } = await chrome.storage.session.get("planRun");
+    if (planRunCache === undefined) planRunCache = planRun;
+  }
+  return planRunCache;
+}
+
+async function setPlanRun(run) {
+  planRunCache = run;
+  await chrome.storage.session.set({ planRun: run });
+}
+
+const planOn = (run) => run?.status === "running";
+const currentPair = (run) => (planOn(run) ? run.pairs[run.index] || null : null);
+const newRunId = () => `r_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+// The profile a job is checked, written and saved with: in a plan, the one its
+// step named or routing chose; otherwise the active profile. A saved profile
+// holds no API key — there is one key for every profile — so the active one's
+// goes with it. Null when the named profile has been deleted since.
+async function profileForJob(job) {
+  const active = await getProfile();
+  if (!job?.profileName) return active;
+  const saved = await getSavedProfiles();
+  if (!Object.hasOwn(saved, job.profileName)) return null;
+  return { ...PROFILE_DEFAULTS, ...saved[job.profileName], apiKey: active.apiKey };
+}
+
+// Which run, step and title found a card, and which profile it goes to.
+// Stamped once: a card put back after a Stop keeps what it was given.
+async function stampJob(job) {
+  const record = await getRecord();
+  if (!record || job.runId) return;
+  job.runId = record.id;
+  const run = await getPlanRun();
+  const pair = currentPair(run);
+  if (!pair) {
+    job.pair = 0;
+    return;
+  }
+  const step = run.plan.steps[pair.step];
+  job.pair = run.index;
+  job.step = pair.step;
+  job.apply = step.apply;
+  if (step.route) {
+    const routed = Auto.routeTitle(job.title, run.routing[SOURCES[step.source].region]);
+    job.profileName = routed.profile;
+    job.routeRule = routed.rule;
+  } else {
+    job.profileName = step.profile;
+  }
+}
+
+// In a plan the filter stops at the step's cap rather than at the list size.
+function acceptLimit() {
+  const pair = currentPair(planRunCache);
+  return pair ? planRunCache.plan.steps[pair.step].cap : MAX_STORED;
+}
+
+// What the board tab is told it has had accepted. A step's cap can be below
+// the tab's own limit, so a full step reads as the tab's limit and its harvest
+// ends.
+function feedAcceptedCount() {
+  const pair = currentPair(planRunCache);
+  if (!pair) return acceptedCount;
+  return acceptedCount >= planRunCache.plan.steps[pair.step].cap ? MAX_STORED : acceptedCount;
+}
+
+async function countAccepted(job) {
+  await note(job, "accepted");
+  const run = await getPlanRun();
+  if (!planOn(run) || job.runId !== run.recordId || job.step === undefined) return;
+  run.stepAccepted[job.step] = (run.stepAccepted[job.step] || 0) + 1;
+  await setPlanRun(run);
+}
+
+// The reason a scheduled start or Run now cannot begin, or null.
+async function busyReason() {
+  // A panel run that went quiet long ago is over, whether or not anything
+  // has been round to say so.
+  await settleAttended();
+  const run = await getPlanRun();
+  if (planOn(run)) return `the plan "${run.planName}" is running`;
+  const record = await getRecord();
+  if (record) return "a run started from the panel is still working";
+  if (draining || checking || queue.length || checkQueue.length) return "a run is still working through its jobs";
+  return null;
+}
+
+async function startPlan(planId, { slot = null, manual = false } = {}) {
+  const plan = (await getPlans()).find((p) => p.id === planId);
+  if (!plan) return { ok: false, error: "that plan no longer exists" };
+
+  const busy = await busyReason();
+  if (busy) return { ok: false, busy: true, error: `${busy} — one run at a time` };
+
+  // Profiles and routing can have changed since the plan was saved.
+  const ctx = await planContext();
+  const errors = Auto.validatePlan(plan, ctx);
+  if (errors.length) return { ok: false, errors, error: planErrorText(errors) };
+
+  // Routing as it is now, kept with the run so an edit mid-plan cannot send
+  // half a step one way and half the other.
+  const routing = {};
+  for (const step of plan.steps) {
+    const region = SOURCES[step.source].region;
+    routing[region] ??= Auto.routingFor(ctx.routing, region, ctx.profiles);
+  }
+
+  const pairs = Auto.planPairs(plan);
+  const record = await openRecord({
+    kind: "plan",
+    planId: plan.id,
+    planName: plan.name,
+    slot,
+    manual,
+    pairs: pairs.map((p) => {
+      const step = plan.steps[p.step];
+      return { step: p.step + 1, source: step.source, title: p.title, profile: step.route ? "route by title" : step.profile };
+    })
+  });
+
+  const run = {
+    recordId: record.id,
+    planId: plan.id,
+    planName: plan.name,
+    plan,
+    routing,
+    slot,
+    manual,
+    pairs,
+    index: -1,
+    harvested: false,
+    stepAccepted: {},
+    feedTabId: null,
+    lastFeedAt: Date.now(),
+    status: "running",
+    startedAt: Date.now()
+  };
+  await setPlanRun(run);
+  await markRunActive();
+  pumpPlan();
+  return { ok: true, recordId: record.id, pairs: pairs.length };
+}
+
+// Moves a plan on: closes a pair that is over and starts the next. Called
+// whenever something that can end a pair happens — the board's harvest
+// completing, either queue running dry, the watchdog's minute — and safe to
+// call at any of them: a pair still working is left alone, and two calls at
+// once run one after the other.
+let pumping = null;
+let pumpAgain = false;
+
+function pumpPlan() {
+  if (pumping) {
+    pumpAgain = true;
+    return pumping;
+  }
+  pumping = (async () => {
+    try {
+      do {
+        pumpAgain = false;
+        await pumpOnce();
+      } while (pumpAgain);
+    } catch (err) {
+      console.warn(`[bidbot] plan: ${err?.message || err}`);
+    } finally {
+      pumping = null;
+    }
+  })();
+  return pumping;
+}
+
+const queuesIdle = () => !checking && !draining && !queue.length && !checkQueue.length;
+
+async function ownedJobsOwed(recordId, pair) {
+  const { jobs = [] } = await chrome.storage.local.get("jobs");
+  return jobs.some((j) => j.runId === recordId && j.pair === pair && j.href && !j.detail);
+}
+
+async function pumpOnce() {
+  const run = await getPlanRun();
+  if (!planOn(run)) {
+    await settleAttended();
+    return;
+  }
+
+  if (run.index >= 0 && run.index < run.pairs.length) {
+    if (!queuesIdle()) return;
+    const idle = Date.now() - run.lastFeedAt >= PAIR_IDLE_MS;
+    if (!run.harvested && !idle) return;
+    if (await ownedJobsOwed(run.recordId, run.index)) return;
+    await notePair(run.index, {
+      endedAt: Date.now(),
+      ...(run.harvested ? {} : { note: "the board stopped reporting — ended after 10 minutes without word" })
+    });
+  }
+
+  // The next pair, past any whose step has already filled its cap.
+  let next = run.index + 1;
+  while (next < run.pairs.length) {
+    const step = run.plan.steps[run.pairs[next].step];
+    if ((run.stepAccepted[run.pairs[next].step] || 0) < step.cap) break;
+    await notePair(next, { skipped: `step cap of ${step.cap} new jobs reached` });
+    next++;
+  }
+
+  if (next >= run.pairs.length) {
+    await finishPlan(run, "done");
+    return;
+  }
+
+  const pair = run.pairs[next];
+  const step = run.plan.steps[pair.step];
+  run.index = next;
+  run.harvested = false;
+  run.lastFeedAt = Date.now();
+  run.feedTabId = null;
+  // The filter counts against this step's cap, across its titles.
+  acceptedCount = run.stepAccepted[pair.step] || 0;
+  await setPlanRun(run);
+  await notePair(next, { startedAt: Date.now() });
+
+  try {
+    const reply = await startFeed({
+      source: step.source,
+      searchTitle: pair.title,
+      autoScroll: true,
+      visitJobs: true,
+      saveJobs: true
+    });
+    run.feedTabId = reply.tabId ?? null;
+    await setPlanRun(run);
+  } catch (err) {
+    // A board that cannot be opened ends its pair, not the plan.
+    await notePair(next, { failed: `could not start: ${err?.message || err}`, endedAt: Date.now() });
+    run.harvested = true;
+    await setPlanRun(run);
+    pumpAgain = true;
+  }
+}
+
+async function finishPlan(run, outcome, reason = null) {
+  run.status = outcome;
+  await setPlanRun(null);
+  // The next run starts its own list count; the jobs listed stay.
+  acceptedCount = 0;
+  await closeRecord(outcome, reason);
+  if (queuesIdle()) await markRunDone();
+}
+
+// A board's FEED_STATUS: the harvest of the running pair has ended, or at
+// least the board is still speaking.
+async function onFeedStatus(status, sender) {
+  const tabId = sender?.tab?.id;
+  if (typeof tabId !== "number") return;
+  const run = await getPlanRun();
+  if (planOn(run)) {
+    if (tabId !== (feedTabId ?? run.feedTabId)) return;
+    run.lastFeedAt = Date.now();
+    if (status?.harvestComplete) run.harvested = true;
+    await setPlanRun(run);
+    if (run.harvested) pumpPlan();
+    return;
+  }
+  const record = await getRecord();
+  if (record?.kind === "attended" && tabId === feedTabId && status?.harvestComplete) {
+    record.harvested = true;
+    await saveRecord();
+    pumpPlan();
+  }
+}
+
+// ---- a run started from the panel ------------------------------------------
+//
+// It gets a history entry too, with one pair. It is over once its board's
+// harvest is complete and both queues are empty — or, for a feed that never
+// ends its harvest (Jobright with Auto-scroll off), once nothing has happened
+// for PAIR_IDLE_MS — or at Stop.
+
+async function openAttendedRun({ source, searchTitle }) {
+  // A new Start closes whatever the last one left open.
+  if (await getRecord()) await closeRecord("done");
+  const profile = await getProfile();
+  await openRecord({
+    kind: "attended",
+    pairs: [{ step: null, source, title: searchTitle, profile: profile.applicant || "active profile" }]
+  });
+}
+
+async function settleAttended() {
+  const record = await getRecord();
+  if (record?.kind !== "attended" || !queuesIdle()) return;
+  const idle = Date.now() - (record.lastActivityAt || record.startedAt) >= PAIR_IDLE_MS;
+  if (!record.harvested && !idle) return;
+  if (await ownedJobsOwed(record.id, 0)) return;
+  await closeRecord("done");
+}
+
+// ---------------------------------------------------------------------------
+// Run history
+//
+// Every run — a plan's, scheduled or Run now, and one started from the panel —
+// keeps an entry: when it ran, and per (step, title) what it read, kept,
+// wrote, saved, held and failed, with the reasons. The open entry lives in
+// storage.session with the run it describes, and moves to the history list in
+// storage.local when the run ends. Counts are kept in memory and written at
+// most once a second; a worker taken in between loses a second of counting,
+// not the run.
+// ---------------------------------------------------------------------------
+
+let recordCache; // undefined until read; null when no run is open
+let recordTimer = null;
+
+async function getRecord() {
+  if (recordCache === undefined) {
+    const { runRecord = null } = await chrome.storage.session.get("runRecord");
+    if (recordCache === undefined) recordCache = runRecord;
+  }
+  return recordCache;
+}
+
+function saveRecord() {
+  if (recordTimer) return Promise.resolve();
+  return new Promise((resolve) => {
+    recordTimer = setTimeout(async () => {
+      recordTimer = null;
+      await chrome.storage.session.set({ runRecord: recordCache ?? null });
+      resolve();
+    }, 1000);
+  });
+}
+
+async function flushRecord() {
+  if (recordTimer) {
+    clearTimeout(recordTimer);
+    recordTimer = null;
+  }
+  await chrome.storage.session.set({ runRecord: recordCache ?? null });
+}
+
+const PAIR_COUNTS = ["cards", "accepted", "duplicates", "notRemote", "generated", "saved", "held", "failed"];
+const MAX_REASONS = 50;
+
+async function openRecord({ kind, planId = null, planName = null, slot = null, manual = false, pairs }) {
+  recordCache = {
+    id: newRunId(),
+    kind,
+    planId,
+    planName,
+    slot,
+    manual,
+    startedAt: Date.now(),
+    endedAt: null,
+    outcome: "running",
+    reason: null,
+    lastActivityAt: Date.now(),
+    harvested: false,
+    tokens: { prompt: 0, completion: 0, total: 0 },
+    pairs: pairs.map((p) => ({
+      ...p,
+      ...Object.fromEntries(PAIR_COUNTS.map((k) => [k, 0])),
+      startedAt: null,
+      endedAt: null,
+      skipped: null,
+      blocked: null,
+      note: null,
+      reasons: [],
+      profiles: {}
+    }))
+  };
+  await flushRecord();
+  return recordCache;
+}
+
+// Counts one thing against the pair a job belongs to, with its reason.
+async function note(job, field, reason = null) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  const pair = record.pairs[job.pair];
+  if (!pair) return;
+  pair[field] = (pair[field] || 0) + 1;
+  if (field === "accepted" && job.profileName) pair.profiles[job.profileName] = (pair.profiles[job.profileName] || 0) + 1;
+  if (reason && pair.reasons.length < MAX_REASONS) {
+    pair.reasons.push({ kind: field, title: job.title || null, company: job.company || null, reason: String(reason) });
+  }
+  record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+// A card the running pair's board found.
+async function noteCard() {
+  const record = await getRecord();
+  if (!record) return;
+  const run = await getPlanRun();
+  const pair = record.pairs[planOn(run) ? run.index : 0];
+  if (!pair) return;
+  pair.cards++;
+  record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+async function notePair(index, patch) {
+  const record = await getRecord();
+  const pair = record?.pairs[index];
+  if (!pair) return;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "failed") {
+      pair.failed++;
+      pair.reasons.push({ kind: "failed", title: null, company: null, reason: v });
+    } else {
+      pair[k] = v;
+    }
+  }
+  await flushRecord();
+}
+
+async function closeRecord(outcome, reason = null) {
+  const record = await getRecord();
+  if (!record) return null;
+  record.outcome = outcome;
+  record.reason = reason;
+  record.endedAt = Date.now();
+  for (const pair of record.pairs) if (pair.startedAt && !pair.endedAt) pair.endedAt = record.endedAt;
+  recordCache = null;
+  await flushRecord();
+  await addHistory(record);
+  broadcast({ type: "RUN_ENDED", record });
+  return record;
+}
+
+// An entry for a run that never started — a slot skipped or missed.
+async function addHistoryEntry({ planId, planName, slot, outcome, reason }) {
+  await addHistory({
+    id: newRunId(),
+    kind: "plan",
+    planId,
+    planName,
+    slot,
+    manual: false,
+    startedAt: Date.now(),
+    endedAt: Date.now(),
+    outcome,
+    reason,
+    tokens: { prompt: 0, completion: 0, total: 0 },
+    pairs: []
+  });
+}
+
+let historyQueue = Promise.resolve();
+
+function addHistory(entry) {
+  historyQueue = historyQueue.then(async () => {
+    const { history = [] } = await chrome.storage.local.get("history");
+    history.unshift(entry);
+    await chrome.storage.local.set({ history: history.slice(0, MAX_HISTORY) });
+  }, () => {});
+  return historyQueue;
+}
+
+// ---------------------------------------------------------------------------
+// Schedule
+//
+// One alarm, for the next slot of any enabled plan. When it fires — or when a
+// worker starts, which is how a browser that was closed at slot time finds out
+// — every slot due since each plan's last is decided: the latest still inside
+// the grace window starts (or is skipped if a run is active), and the rest are
+// recorded as missed. Each plan's marker then moves to now, so a slot is dealt
+// with exactly once.
+// ---------------------------------------------------------------------------
+
+async function setScheduleMark(planId, at) {
+  const { scheduleMarks = {} } = await chrome.storage.local.get("scheduleMarks");
+  scheduleMarks[planId] = at;
+  await chrome.storage.local.set({ scheduleMarks });
+}
+
+// The next slot of any enabled plan — shown in the panel whether or not the
+// alarm for it may be set yet.
+async function nextScheduledStart(now = Date.now()) {
+  const automation = await getAutomation();
+  if (automation.paused) return null;
+  return Auto.nextStart(await getPlans(), now);
+}
+
+async function armSchedule() {
+  await chrome.alarms.clear(PLAN_ALARM);
+  const next = await nextScheduledStart();
+  if (next && SCHEDULE_ON) await chrome.alarms.create(PLAN_ALARM, { when: next.at });
+  return next;
+}
+
+let checkingSchedule = null;
+
+function checkSchedule(now = Date.now()) {
+  checkingSchedule ??= decideSlots(now).finally(() => {
+    checkingSchedule = null;
+  });
+  return checkingSchedule;
+}
+
+async function decideSlots(now) {
+  const automation = await getAutomation();
+  const plans = await getPlans();
+  const { scheduleMarks = {} } = await chrome.storage.local.get("scheduleMarks");
+  const started = [];
+
+  for (const plan of plans) {
+    if (!plan.enabled) continue;
+    const last = scheduleMarks[plan.id] ?? now;
+    const { run, missed } = Auto.dueSlots(plan, last, now, automation.graceMinutes);
+    scheduleMarks[plan.id] = now;
+    await chrome.storage.local.set({ scheduleMarks });
+
+    for (const slot of missed) {
+      await addHistoryEntry({
+        planId: plan.id,
+        planName: plan.name,
+        slot,
+        outcome: "missed",
+        reason: `Chrome was closed or asleep for more than ${automation.graceMinutes} minutes after the slot`
+      });
+    }
+    if (run === null) continue;
+
+    if (automation.paused) {
+      await addHistoryEntry({ planId: plan.id, planName: plan.name, slot: run, outcome: "skipped", reason: "automation is paused" });
+      continue;
+    }
+    const result = await startPlan(plan.id, { slot: run });
+    if (result.ok) started.push(plan.id);
+    else {
+      await addHistoryEntry({
+        planId: plan.id,
+        planName: plan.name,
+        slot: run,
+        outcome: "skipped",
+        reason: result.busy ? "a run was active" : result.error
+      });
+    }
+  }
+  await armSchedule();
+  return started;
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === PLAN_ALARM) checkSchedule();
+});
+
+if (SCHEDULE_ON) checkSchedule();
+
+// ---------------------------------------------------------------------------
+// Starting a board
+//
+// The panel's Start and each (step, title) of a plan are the same action: open
+// the board on its search, start the stream, and let the filter and the visit
+// queue take what it finds. One path, so a plan gets every safety an attended
+// run has — the region rule, the duplicate filter, the limits, the watchdog.
+// ---------------------------------------------------------------------------
+
+async function startFeed(options) {
+  const sourceKey = options.source || "jobright";
+  const baseSource = SOURCES[sourceKey];
+  // Only overridden for the boards with a search url (sourceUrl returns
+  // null for Jobright), so `source === SOURCES.jobright` downstream in
+  // openFeedTab still holds and that tab is never force-navigated.
+  const builtUrl = sourceUrl(sourceKey, options.searchTitle);
+  const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;
+
+  visitEnabled = options.visitJobs !== false;
+  saveEnabled = options.saveJobs !== false;
+  beginRun();
+  // From here the run outlives this worker: if Chrome takes the worker
+  // mid-job, the alarm wakes a new one and it picks the list back up.
+  await markRunActive();
+
+  const tabId = await openFeedTab(source);
+  const reply = await tell(tabId, { type: "START_STREAM", options }, source.script);
+
+  // Anything left over from a previous Stop resumes now.
+  tellFeed({ type: "ACCEPTED", count: feedAcceptedCount() });
+  drainChecks();
+  if (visitEnabled) drain();
+
+  return { ok: true, tabId, visitEnabled, saveEnabled, endpoint: SAVE_ENDPOINT, ...reply };
+}
+
+// ---------------------------------------------------------------------------
 // Panel API
 // ---------------------------------------------------------------------------
 
@@ -2688,6 +3472,13 @@ async function handle(msg) {
     // Opening the URL and starting the stream are one action, so the panel
     // only has to say "start".
     case "START": {
+      // A plan drives the board tab and the queues itself; a Start in the
+      // middle of one would take its tab from under it.
+      const plan = await getPlanRun();
+      if (plan?.status === "running") {
+        return { ok: false, error: `the plan "${plan.planName}" is running — Stop it first` };
+      }
+
       // Only boards with a content script can be fetched from. The panel
       // keeps Start off for the others; this is the same rule where the work
       // happens.
@@ -2713,28 +3504,8 @@ async function handle(msg) {
         };
       }
 
-      // Only overridden for the boards with a search url (sourceUrl returns
-      // null for Jobright), so `source === SOURCES.jobright` downstream in
-      // openFeedTab still holds and that tab is never force-navigated.
-      const builtUrl = sourceUrl(sourceKey, msg.options?.searchTitle);
-      const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;
-
-      visitEnabled = msg.options?.visitJobs !== false;
-      saveEnabled = msg.options?.saveJobs !== false;
-      beginRun();
-      // From here the run outlives this worker: if Chrome takes the worker
-      // mid-job, the alarm wakes a new one and it picks the list back up.
-      await markRunActive();
-
-      const tabId = await openFeedTab(source);
-      const reply = await tell(tabId, { type: "START_STREAM", options: msg.options }, source.script);
-
-      // Anything left over from a previous Stop resumes now.
-      tellFeed({ type: "ACCEPTED", count: acceptedCount });
-      drainChecks();
-      if (visitEnabled) drain();
-
-      return { ok: true, tabId, visitEnabled, saveEnabled, endpoint: SAVE_ENDPOINT, ...reply };
+      await openAttendedRun({ source: sourceKey, searchTitle: msg.options?.searchTitle || "" });
+      return startFeed({ ...msg.options, source: sourceKey });
     }
 
     // Everything in flight, at once: the feed tab's observer and scroll
@@ -2746,6 +3517,12 @@ async function handle(msg) {
       abortRun();
       // Stop means stop: the watchdog must not quietly start it again.
       await markRunDone();
+
+      // A plan ends here: the pair running stops as an attended run would,
+      // and the pairs after it are not started.
+      const plan = await getPlanRun();
+      if (planOn(plan)) await finishPlan(plan, "stopped", STOPPED);
+      else if (await getRecord()) await closeRecord("stopped", STOPPED);
 
       // Every board's list tab, in case more than one is open.
       const stopped = await Promise.all(
@@ -2808,6 +3585,35 @@ async function handle(msg) {
       saveEnabled = !!msg.enabled;
       return { ok: true, saveEnabled };
 
+    case "LIST_PLANS":
+      return { ok: true, plans: await getPlans() };
+
+    case "SAVE_PLAN":
+      return savePlan(msg.plan);
+
+    case "DELETE_PLAN":
+      return deletePlan(msg.id);
+
+    // Run now: the plan from its first step, under the same one-run rule as a
+    // scheduled start.
+    case "RUN_PLAN":
+      return startPlan(msg.id, { manual: true });
+
+    case "GET_AUTOMATION":
+      return automationState();
+
+    case "SET_AUTOMATION":
+      await setAutomation(pickAutomation(msg.patch));
+      return automationState();
+
+    case "SAVE_ROUTING":
+      return saveRouting(msg.region, msg.routing);
+
+    case "GET_HISTORY": {
+      const { history = [] } = await chrome.storage.local.get("history");
+      return { ok: true, history, current: await getRecord() };
+    }
+
     // Manual mode's Generate. Runs the generate-and-save pass on typed input
     // and answers with both outcomes; it never throws, so the panel always has
     // something to report against the job.
@@ -2815,6 +3621,10 @@ async function handle(msg) {
       return generateManual(msg.job);
 
     case "CLEAR": {
+      // Clearing would empty the queues a plan is working through.
+      const plan = await getPlanRun();
+      if (planOn(plan)) return { ok: false, error: `the plan "${plan.planName}" is running — Stop it first` };
+      if (await getRecord()) await closeRecord("stopped", "cleared");
       await markRunDone();
       queue.length = 0;
       queued.clear();
@@ -2849,10 +3659,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // A card the feed found is a candidate, not yet a caught item. The
     // collector is asked about it first; only what it does not already have
     // gets stored, shown, and queued for the real work.
-    if (sender.tab) enqueueCheck(msg.job);
+    if (sender.tab) {
+      noteCard();
+      enqueueCheck(msg.job);
+    }
     return false;
   }
-  if (msg?.type === "FEED_STATUS") return false;
+  if (msg?.type === "FEED_STATUS") {
+    onFeedStatus(msg.status, sender);
+    return false;
+  }
 
   (async () => {
     let reply;

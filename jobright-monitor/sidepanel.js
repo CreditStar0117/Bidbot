@@ -177,6 +177,13 @@ function addJob(job, { animate = true } = {}) {
   meta.textContent = `#${job.index}`;
   if (!job.company) meta.textContent += " · no company found";
   if (!job.href) meta.textContent += " · no link";
+  // A plan's job is written with its step's profile, or the one routing chose
+  // for its title.
+  if (job.profileName) {
+    const how =
+      job.routeRule === undefined ? "" : job.routeRule ? ` (routing rule ${job.routeRule})` : " (routing fallback)";
+    meta.textContent += ` · ${job.profileName}${how}`;
+  }
   li.appendChild(meta);
 
   listEl.appendChild(li);
@@ -731,6 +738,10 @@ manualGenerateEl.addEventListener("click", async () => {
 // textareas, read and written the same way.
 const PROFILE_TEXT_FIELDS = ["apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant"];
 const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, "model", "resumeStyle", "region"];
+// Kept with the profile but not shown in the form: a Load sets them and a
+// Save sends them back unchanged.
+const CARRIED_FIELDS = ["template"];
+let carried = {};
 
 const CUSTOM_MODEL = "__custom__";
 const DEFAULT_RESUME_STYLE = "DE-1";
@@ -766,10 +777,11 @@ function readForm() {
   };
   for (const f of PROFILE_TEXT_FIELDS) out[f] = $(f).value;
   out.apiKey = out.apiKey.trim();
-  return out;
+  return { ...carried, ...out };
 }
 
 function fillForm(profile) {
+  carried = Object.fromEntries(CARRIED_FIELDS.map((f) => [f, profile[f] ?? ""]));
   for (const f of PROFILE_TEXT_FIELDS) $(f).value = profile[f] ?? "";
   setModelControls(profile.model ?? "");
   // A profile stored before regions existed bids on US boards, as the worker
@@ -1159,6 +1171,502 @@ deleteSavedProfileEl.addEventListener("click", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Automation
+//
+// Plans, the schedule and routing live in the worker; this tab shows them and
+// sends each change as it is made. A plan is edited as a copy and saved whole
+// with Save plan, so it is checked as one: every reason it cannot be saved is
+// listed at once, each naming its step.
+// ---------------------------------------------------------------------------
+
+const automationStatusEl = $("automationStatus");
+const automationPausedEl = $("automationPaused");
+const graceMinutesEl = $("graceMinutes");
+const planListEl = $("planList");
+const planListEmptyEl = $("planListEmpty");
+const planStatusEl = $("planStatus");
+const planEditorEl = $("planEditor");
+const planNameEl = $("planName");
+const planEnabledEl = $("planEnabled");
+const planDaysEl = $("planDays");
+const planTimesEl = $("planTimes");
+const planStepsEl = $("planSteps");
+const planErrorsEl = $("planErrors");
+const nextRunEl = $("nextRun");
+
+let automation = null; // the worker's last GET_AUTOMATION answer
+let editingPlan = null; // the plan in the editor, as a working copy
+
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first, as a week is read
+const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const ROUTE = "__route__"; // the profile select's "Route by title"
+const MAX_STEP_CAP = 50;
+
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
+};
+
+const sourceInfo = (key) => automation?.sources?.[key] || null;
+const sourceLabel = (key) => sourceInfo(key)?.name || key;
+
+function formatWhen(ms) {
+  const d = new Date(ms);
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (d.toDateString() === now.toDateString()) return `today ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `tomorrow ${time}`;
+  return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
+}
+
+function daysText(days) {
+  const set = new Set(days);
+  if (set.size === 7) return "every day";
+  if (set.size === 5 && [1, 2, 3, 4, 5].every((d) => set.has(d))) return "Mon–Fri";
+  if (set.size === 2 && set.has(0) && set.has(6)) return "weekends";
+  return DAY_ORDER.filter((d) => set.has(d)).map((d) => DAY_LABELS[d]).join(", ") || "no days";
+}
+
+const scheduleText = (plan) =>
+  plan.enabled ? `${daysText(plan.schedule.days)} · ${plan.schedule.times.join(", ") || "no times"}` : "Not scheduled";
+
+const stepsText = (plan) =>
+  plan.steps
+    .map((s) => `${sourceLabel(s.source)}${s.titles.length > 1 ? ` ×${s.titles.length}` : ""}`)
+    .join(" → ");
+
+function showPlanStatus(text, kind = "") {
+  planStatusEl.hidden = !text;
+  planStatusEl.className = `hint ${kind}`.trim();
+  planStatusEl.textContent = text;
+}
+
+// The Generate pane's one line about what runs next.
+function renderNextRun(state) {
+  let text = "";
+  if (state?.running) text = `Plan running: ${state.running.planName}`;
+  else if (state?.nextStart && !state.paused) {
+    text = `Next scheduled run: ${formatWhen(state.nextStart.at)} · ${state.nextStart.planName}`;
+    if (!state.scheduleOn) text += " (scheduled starts switch on in a later update)";
+  }
+  nextRunEl.hidden = !text;
+  nextRunEl.textContent = text;
+}
+
+function renderAutomation(state) {
+  automation = state;
+  automationPausedEl.checked = !!state.paused;
+  if (document.activeElement !== graceMinutesEl) graceMinutesEl.value = state.graceMinutes;
+
+  automationStatusEl.className = "automation-status";
+  if (state.running) {
+    automationStatusEl.classList.add("live");
+    automationStatusEl.textContent =
+      `Running “${state.running.planName}” — search ${state.running.index + 1} of ${state.running.pairs}.`;
+  } else if (state.paused) {
+    automationStatusEl.textContent = "Paused — no plan starts on its own.";
+  } else if (state.nextStart) {
+    automationStatusEl.textContent = `Next start: ${formatWhen(state.nextStart.at)} · ${state.nextStart.planName}`;
+    if (!state.scheduleOn) automationStatusEl.textContent += " (not yet automatic — use Run now)";
+  } else {
+    automationStatusEl.textContent = "No plan is scheduled.";
+  }
+  renderNextRun(state);
+
+  planListEl.replaceChildren();
+  planListEmptyEl.hidden = state.plans.length > 0;
+  for (const plan of state.plans) planListEl.append(planItem(plan));
+
+  // The routing editor follows the stored routing, unless it holds an edit.
+  if (!editingRouting || !routingDirty()) loadRoutingEditor();
+}
+
+// Changed since it was loaded into the editor — not since the last answer,
+// which may carry new defaults that should simply replace an untouched copy.
+const routingShape = (r) => JSON.stringify({ rules: r?.rules || [], fallback: r?.fallback || null });
+const routingDirty = () => !!editingRouting && routingShape(editingRouting) !== routingBase;
+
+function planItem(plan) {
+  const runNow = el("button", { type: "button", textContent: "Run now", disabled: !!automation?.running });
+  const edit = el("button", { type: "button", textContent: "Edit" });
+  const del = el("button", { type: "button", className: "danger", textContent: "Delete" });
+
+  runNow.addEventListener("click", async () => {
+    runNow.disabled = true;
+    const reply = await send({ type: "RUN_PLAN", id: plan.id });
+    if (!reply.ok) {
+      showPlanStatus(`Could not start “${plan.name}”: ${reply.error}`, "warn");
+      runNow.disabled = false;
+      return;
+    }
+    showPlanStatus(`Started “${plan.name}” — ${reply.pairs} search(es). Its progress shows on the Generate tab.`, "saved");
+    await loadAutomation();
+  });
+
+  edit.addEventListener("click", () => openPlanEditor(plan));
+
+  // Two clicks: a plan is a few minutes of setting up, and Delete sits next
+  // to Edit.
+  let armed = false;
+  del.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = "Delete — sure?";
+      setTimeout(() => {
+        armed = false;
+        del.textContent = "Delete";
+      }, 4000);
+      return;
+    }
+    const reply = await send({ type: "DELETE_PLAN", id: plan.id });
+    if (!reply.ok) {
+      showPlanStatus(`Could not delete: ${reply.error}`, "warn");
+      return;
+    }
+    if (editingPlan?.id === plan.id) closePlanEditor();
+    showPlanStatus(`Deleted “${plan.name}”.`, "saved");
+    await loadAutomation();
+  });
+
+  return el(
+    "li",
+    { className: "plan" },
+    el(
+      "div",
+      { className: "plan-head" },
+      el("span", { className: "plan-name", textContent: plan.name }),
+      el("span", { className: `plan-badge${plan.enabled ? " on" : ""}`, textContent: plan.enabled ? "On" : "Off" })
+    ),
+    el("p", { className: "plan-summary", textContent: scheduleText(plan) }),
+    el("p", { className: "plan-summary", textContent: stepsText(plan) }),
+    el("div", { className: "controls" }, runNow, edit, del)
+  );
+}
+
+async function loadAutomation() {
+  const reply = await send({ type: "GET_AUTOMATION" });
+  if (!reply.ok) {
+    automationStatusEl.textContent = `Could not read the plans: ${reply.error}`;
+    return;
+  }
+  renderAutomation(reply);
+}
+
+// ---- the plan editor --------------------------------------------------------
+
+function defaultStep() {
+  const source = jobSource && sourceInfo(jobSource) ? jobSource : Object.keys(automation?.sources || { ejobs: 1 })[0];
+  const region = sourceInfo(source)?.region;
+  const profile = automation?.profiles?.find((p) => p.region === region)?.name || null;
+  return { source, titles: [], profile, route: false, cap: MAX_STEP_CAP, apply: true };
+}
+
+function openPlanEditor(plan) {
+  editingPlan = plan
+    ? structuredClone(plan)
+    : { name: "", enabled: true, steps: [defaultStep()], schedule: { days: [1, 2, 3, 4, 5], times: ["08:30", "13:30"] } };
+  planNameEl.value = editingPlan.name;
+  planEnabledEl.checked = editingPlan.enabled;
+  planTimesEl.value = editingPlan.schedule.times.join(", ");
+  renderDays();
+  renderSteps();
+  planErrorsEl.hidden = true;
+  planErrorsEl.replaceChildren();
+  planEditorEl.hidden = false;
+  showPlanStatus("");
+  planNameEl.focus();
+}
+
+function closePlanEditor() {
+  editingPlan = null;
+  planEditorEl.hidden = true;
+}
+
+function renderDays() {
+  planDaysEl.replaceChildren();
+  for (const d of DAY_ORDER) {
+    const box = el("input", { type: "checkbox", checked: editingPlan.schedule.days.includes(d), value: String(d) });
+    box.addEventListener("change", () => {
+      const days = new Set(editingPlan.schedule.days);
+      box.checked ? days.add(d) : days.delete(d);
+      editingPlan.schedule.days = [...days];
+    });
+    planDaysEl.append(el("label", {}, box, DAY_LABELS[d]));
+  }
+}
+
+function boardSelect(step) {
+  const select = el("select");
+  for (const region of ["US", "EU"]) {
+    const group = el("optgroup", { label: region === "US" ? "United States" : "Europe" });
+    for (const [key, s] of Object.entries(automation?.sources || {})) {
+      if (s.region === region) group.append(el("option", { value: key, textContent: s.name }));
+    }
+    select.append(group);
+  }
+  select.value = step.source;
+  return select;
+}
+
+// Only the profiles of the board's region can write for it, and "Route by
+// title" lets the job's title choose among them.
+function fillProfileSelect(select, step) {
+  const region = sourceInfo(step.source)?.region;
+  const fitting = (automation?.profiles || []).filter((p) => p.region === region);
+  select.replaceChildren();
+  if (!fitting.length) {
+    select.append(el("option", { value: "", textContent: `No saved ${region === "EU" ? "EU" : "US"} profile — save one under Profile` }));
+  }
+  for (const p of fitting) select.append(el("option", { value: p.name, textContent: p.name }));
+  select.append(el("option", { value: ROUTE, textContent: "Route by title (Automation → routing)" }));
+  if (step.route) select.value = ROUTE;
+  else if (fitting.some((p) => p.name === step.profile)) select.value = step.profile;
+  else {
+    // A profile of the other region, or one since deleted: shown, so Save
+    // can name it rather than quietly replacing it.
+    if (step.profile) select.prepend(el("option", { value: step.profile, textContent: `${step.profile} (does not fit this board)` }));
+    select.value = step.profile || (fitting[0]?.name ?? "");
+    step.profile = select.value || null;
+  }
+}
+
+const splitTitles = (text) =>
+  String(text || "")
+    .split(/[\n,]+/)
+    .map((t) => t.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+function renderSteps() {
+  planStepsEl.replaceChildren();
+  editingPlan.steps.forEach((step, i) => {
+    const board = boardSelect(step);
+    const titles = el("textarea", {
+      rows: 3,
+      spellcheck: false,
+      value: step.titles.join("\n"),
+      placeholder: "One title per line, e.g.\nsoftware engineer\nfull stack engineer"
+    });
+    const profile = el("select");
+    fillProfileSelect(profile, step);
+    const cap = el("input", { type: "number", min: 1, max: MAX_STEP_CAP, value: step.cap, inputMode: "numeric" });
+    const apply = el("input", { type: "checkbox", checked: step.apply !== false });
+
+    const searchable = () => sourceInfo(step.source)?.searchable !== false;
+    const titlesBlock = el("div", {}, el("span", { className: "field-label", textContent: "Titles to search" }), titles);
+    titlesBlock.hidden = !searchable();
+
+    board.addEventListener("change", () => {
+      step.source = board.value;
+      fillProfileSelect(profile, step);
+      titlesBlock.hidden = !searchable();
+    });
+    titles.addEventListener("input", () => (step.titles = splitTitles(titles.value)));
+    profile.addEventListener("change", () => {
+      step.route = profile.value === ROUTE;
+      step.profile = step.route ? null : profile.value || null;
+    });
+    cap.addEventListener("input", () => (step.cap = Number(cap.value)));
+    apply.addEventListener("change", () => (step.apply = apply.checked));
+
+    const move = (to) => {
+      const [moved] = editingPlan.steps.splice(i, 1);
+      editingPlan.steps.splice(to, 0, moved);
+      renderSteps();
+    };
+    const up = el("button", { type: "button", textContent: "Move up", disabled: i === 0 });
+    const down = el("button", { type: "button", textContent: "Move down", disabled: i === editingPlan.steps.length - 1 });
+    const remove = el("button", { type: "button", className: "danger", textContent: "Remove", disabled: editingPlan.steps.length === 1 });
+    up.addEventListener("click", () => move(i - 1));
+    down.addEventListener("click", () => move(i + 1));
+    remove.addEventListener("click", () => {
+      editingPlan.steps.splice(i, 1);
+      renderSteps();
+    });
+
+    planStepsEl.append(
+      el(
+        "li",
+        { className: "plan-step" },
+        el("div", { className: "plan-step-title" }),
+        el("span", { className: "field-label", textContent: "Board" }),
+        board,
+        titlesBlock,
+        el("span", { className: "field-label", textContent: "Profile" }),
+        profile,
+        el("span", { className: "field-label", textContent: `New jobs at most (1–${MAX_STEP_CAP})` }),
+        cap,
+        el("label", { className: "opt" }, apply, "Apply to the jobs it saves"),
+        el("div", { className: "controls" }, up, down, remove)
+      )
+    );
+    // Labels for the controls built above, for screen readers.
+    board.setAttribute("aria-label", `Step ${i + 1} board`);
+    titles.setAttribute("aria-label", `Step ${i + 1} titles`);
+    profile.setAttribute("aria-label", `Step ${i + 1} profile`);
+    cap.setAttribute("aria-label", `Step ${i + 1} new jobs at most`);
+  });
+}
+
+$("newPlan").addEventListener("click", () => openPlanEditor(null));
+$("cancelPlan").addEventListener("click", closePlanEditor);
+$("addStep").addEventListener("click", () => {
+  editingPlan.steps.push(defaultStep());
+  renderSteps();
+});
+
+$("savePlan").addEventListener("click", async () => {
+  editingPlan.name = planNameEl.value;
+  editingPlan.enabled = planEnabledEl.checked;
+  editingPlan.schedule.times = planTimesEl.value.split(",").map((t) => t.trim()).filter(Boolean);
+
+  const reply = await send({ type: "SAVE_PLAN", plan: editingPlan });
+  if (!reply.ok) {
+    const errors = reply.errors?.length ? reply.errors.map((e) => e.message) : [reply.error];
+    planErrorsEl.replaceChildren(...errors.map((text) => el("li", { textContent: text })));
+    planErrorsEl.hidden = false;
+    return;
+  }
+  const name = reply.plan.name;
+  closePlanEditor();
+  showPlanStatus(`Saved “${name}”.`, "saved");
+  await loadAutomation();
+});
+
+automationPausedEl.addEventListener("change", async () => {
+  const reply = await send({ type: "SET_AUTOMATION", patch: { paused: automationPausedEl.checked } });
+  if (reply.ok) renderAutomation(reply);
+});
+
+graceMinutesEl.addEventListener("change", async () => {
+  const reply = await send({ type: "SET_AUTOMATION", patch: { graceMinutes: Number(graceMinutesEl.value) } });
+  if (reply.ok) renderAutomation(reply);
+});
+
+// ---- routing --------------------------------------------------------------------
+//
+// One region at a time, edited as a working copy and saved whole. An EU region
+// never edited shows the default rules the worker offers once a profile has
+// been saved from each EU template.
+
+const routingRegionEl = $("routingRegion");
+const routingRulesEl = $("routingRules");
+const routingFallbackEl = $("routingFallback");
+const routingDefaultsEl = $("routingDefaults");
+const routingErrorsEl = $("routingErrors");
+const routingStatusEl = $("routingStatus");
+
+let editingRouting = null; // { region, rules: [{ words: [...], profile }], fallback }
+let routingBase = null; // the same, as loaded, to tell an edit from a refresh
+
+function showRoutingStatus(text, kind = "") {
+  routingStatusEl.hidden = !text;
+  routingStatusEl.className = `hint ${kind}`.trim();
+  routingStatusEl.textContent = text;
+}
+
+function regionProfiles(region) {
+  return (automation?.profiles || []).filter((p) => p.region === region).map((p) => p.name);
+}
+
+function profileOptions(select, region, value, { blank = null } = {}) {
+  select.replaceChildren();
+  if (blank !== null) select.append(el("option", { value: "", textContent: blank }));
+  const names = regionProfiles(region);
+  for (const name of names) select.append(el("option", { value: name, textContent: name }));
+  // A stored name that no longer fits is shown, so Save can name it.
+  if (value && !names.includes(value)) select.append(el("option", { value, textContent: `${value} (not a saved ${region} profile)` }));
+  select.value = value || "";
+}
+
+function loadRoutingEditor() {
+  const region = routingRegionEl.value;
+  const current = automation?.routing?.[region] || { rules: [], fallback: null };
+  editingRouting = { region, rules: structuredClone(current.rules), fallback: current.fallback };
+  routingBase = routingShape(editingRouting);
+  routingDefaultsEl.hidden = !current.defaults;
+  routingErrorsEl.hidden = true;
+  renderRules();
+}
+
+function renderRules() {
+  const { region } = editingRouting;
+  routingRulesEl.replaceChildren();
+  editingRouting.rules.forEach((rule, i) => {
+    const words = el("input", { type: "text", spellcheck: false, value: rule.words.join(", "), placeholder: "e.g. data engineer, big data, etl" });
+    const profile = el("select");
+    profileOptions(profile, region, rule.profile, { blank: "Pick a profile" });
+    words.addEventListener("input", () => (rule.words = words.value.split(",").map((w) => w.trim()).filter(Boolean)));
+    profile.addEventListener("change", () => (rule.profile = profile.value));
+    words.setAttribute("aria-label", `Rule ${i + 1} title words`);
+    profile.setAttribute("aria-label", `Rule ${i + 1} profile`);
+
+    const move = (to) => {
+      const [moved] = editingRouting.rules.splice(i, 1);
+      editingRouting.rules.splice(to, 0, moved);
+      renderRules();
+    };
+    const up = el("button", { type: "button", textContent: "Move up", disabled: i === 0 });
+    const down = el("button", { type: "button", textContent: "Move down", disabled: i === editingRouting.rules.length - 1 });
+    const remove = el("button", { type: "button", className: "danger", textContent: "Remove" });
+    up.addEventListener("click", () => move(i - 1));
+    down.addEventListener("click", () => move(i + 1));
+    remove.addEventListener("click", () => {
+      editingRouting.rules.splice(i, 1);
+      renderRules();
+    });
+
+    routingRulesEl.append(
+      el(
+        "li",
+        { className: "plan-step" },
+        el("div", { className: "plan-step-title" }),
+        el("span", { className: "field-label", textContent: "Title words, separated by commas" }),
+        words,
+        el("span", { className: "field-label", textContent: "Send to" }),
+        profile,
+        el("div", { className: "controls" }, up, down, remove)
+      )
+    );
+  });
+  profileOptions(routingFallbackEl, region, editingRouting.fallback, { blank: "No fallback" });
+}
+
+routingRegionEl.addEventListener("change", () => {
+  showRoutingStatus("");
+  loadRoutingEditor();
+});
+routingFallbackEl.addEventListener("change", () => (editingRouting.fallback = routingFallbackEl.value || null));
+$("addRule").addEventListener("click", () => {
+  editingRouting.rules.push({ words: [], profile: regionProfiles(editingRouting.region)[0] || "" });
+  renderRules();
+});
+
+$("saveRouting").addEventListener("click", async () => {
+  const reply = await send({
+    type: "SAVE_ROUTING",
+    region: editingRouting.region,
+    routing: { rules: editingRouting.rules, fallback: editingRouting.fallback }
+  });
+  if (!reply.ok) {
+    const errors = reply.errors?.length ? reply.errors : [reply.error];
+    routingErrorsEl.replaceChildren(...errors.map((text) => el("li", { textContent: text })));
+    routingErrorsEl.hidden = false;
+    return;
+  }
+  renderAutomation(reply);
+  loadRoutingEditor();
+  showRoutingStatus(`Saved ${editingRouting.region === "EU" ? "European" : "US"} routing.`, "saved");
+});
+
+// A run ending changes what is running and what runs next.
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === "RUN_ENDED") loadAutomation();
+  return false;
+});
+
+// ---------------------------------------------------------------------------
 // Tabs
 //
 // Two independent strips share this wiring: the top-level Generate/Job bid
@@ -1210,7 +1718,16 @@ const mainTabs = wireTabStrip($("mainTabs"), {
   }
 });
 
-wireTabStrip($("settingsTabs"));
+// Automation saves each plan on its own, so the profile's Save and Revert are
+// hidden there; switching to it also brings its plans up to date.
+wireTabStrip($("settingsTabs"), {
+  onSelect: (tab) => {
+    const automationTab = tab.id === "subtab-automation";
+    $("profileActions").hidden = automationTab;
+    $("profileStatus").hidden = automationTab;
+    if (automationTab) loadAutomation();
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -1294,6 +1811,7 @@ async function init() {
 
   for (const job of state.jobs) addJob(job, { animate: false });
   await loadProfile();
+  await loadAutomation();
   updateCount();
 
   if (rendered.size) setStatus(`${rendered.size} from the last run · press Start to resume`);

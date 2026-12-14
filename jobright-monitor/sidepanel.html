@@ -108,6 +108,8 @@
           <input id="saveJobs" type="checkbox" checked>
           POST to <code>localhost:4500/save-data</code>
         </label>
+
+        <p id="nextRun" class="hint next-run" hidden></p>
       </div>
 
       <p id="manual-lead" class="hint" hidden>
@@ -185,6 +187,10 @@
       <button id="subtab-profile" class="tab" role="tab"
               aria-selected="false" aria-controls="subpane-profile" tabindex="-1">
         Profile
+      </button>
+      <button id="subtab-automation" class="tab" role="tab"
+              aria-selected="false" aria-controls="subpane-automation" tabindex="-1">
+        Automation
       </button>
     </nav>
 
@@ -286,7 +292,92 @@
           Change the name and the whole board is open again.</p>
       </section>
 
-      <div class="controls form-actions">
+      <!-- Plans, their schedule and routing. Each plan is saved on its own
+           with Save plan, so the profile's Save and Revert are hidden here. -->
+      <section id="subpane-automation" class="subpane" role="tabpanel" aria-labelledby="subtab-automation" hidden>
+        <p id="automationStatus" class="automation-status">Loading…</p>
+
+        <label class="opt">
+          <input id="automationPaused" type="checkbox">
+          Pause scheduled starts (Run now still works)
+        </label>
+
+        <label class="field-label" for="graceMinutes">Late-start window (minutes)</label>
+        <input id="graceMinutes" type="number" min="0" max="1440" step="10" inputmode="numeric">
+        <p class="hint">A start missed because Chrome was closed or the computer asleep still runs this
+          long after its time; later than that, it is recorded as missed. Chrome must be open for a
+          plan to start.</p>
+
+        <h3 class="form-section">Plans</h3>
+        <ul id="planList" class="plan-list"></ul>
+        <p id="planListEmpty" class="hint">No plans yet. A plan is a list of steps — a board, the titles to
+          search there and the profile to write with — run one after another at the times you set.</p>
+        <div class="controls plan-list-actions">
+          <button id="newPlan" type="button">New plan</button>
+        </div>
+        <p id="planStatus" class="hint" hidden></p>
+
+        <div id="planEditor" class="plan-editor" hidden>
+          <label class="field-label" for="planName">Plan name</label>
+          <input id="planName" type="text" autocomplete="off" spellcheck="false" maxlength="60"
+                 placeholder="e.g. Morning EU">
+
+          <label class="opt">
+            <input id="planEnabled" type="checkbox" checked>
+            Run on its schedule
+          </label>
+
+          <span class="field-label">Days</span>
+          <div id="planDays" class="day-picker" role="group" aria-label="Days the plan runs"></div>
+
+          <label class="field-label" for="planTimes">Start times</label>
+          <input id="planTimes" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="e.g. 08:30, 13:30">
+          <p class="hint">Local time, 24-hour, separated by commas.</p>
+
+          <span class="field-label">Steps</span>
+          <ol id="planSteps" class="plan-steps"></ol>
+          <div class="controls">
+            <button id="addStep" type="button">Add step</button>
+          </div>
+
+          <ul id="planErrors" class="plan-errors" hidden></ul>
+
+          <div class="controls form-actions">
+            <button id="savePlan" class="primary" type="button">Save plan</button>
+            <button id="cancelPlan" type="button">Cancel</button>
+          </div>
+        </div>
+
+        <h3 class="form-section">Routing</h3>
+        <p class="hint">For a step set to <strong>Route by title</strong>: each job goes to the profile of
+          the first rule any of whose words match its title, the way the boards match a search, or to the
+          fallback. A rule may only name profiles of its own region.</p>
+
+        <label class="field-label" for="routingRegion">Region</label>
+        <select id="routingRegion">
+          <option value="EU">Europe</option>
+          <option value="US">United States</option>
+        </select>
+        <p id="routingDefaults" class="hint" hidden>These are the default EU rules, pointing at the
+          profiles you saved from the two EU templates. Edit them, or Save routing to keep them as they are.</p>
+
+        <ol id="routingRules" class="plan-steps routing-rules"></ol>
+        <div class="controls">
+          <button id="addRule" type="button">Add rule</button>
+        </div>
+
+        <label class="field-label" for="routingFallback">Fallback profile</label>
+        <select id="routingFallback"></select>
+
+        <ul id="routingErrors" class="plan-errors" hidden></ul>
+        <div class="controls form-actions">
+          <button id="saveRouting" class="primary" type="button">Save routing</button>
+        </div>
+        <p id="routingStatus" class="hint" hidden></p>
+      </section>
+
+      <div class="controls form-actions" id="profileActions">
         <button id="saveProfile" class="primary" disabled>Save</button>
         <button id="revertProfile" disabled>Revert</button>
       </div>

@@ -381,6 +381,89 @@ bold; every other tag, and a tag with any attribute, stays visible text.
    key in `SOURCE_NAMES`, `EU_SOURCES` and `SOURCE_OPENING`.
 5. Reload the extension.
 
+## Bid plans and the schedule
+
+Settings → **Automation** runs bids without anyone pressing Start.
+
+A **plan** is an ordered list of steps. Each **step** names:
+
+- one **board**;
+- the **titles** to search there, one per line — "software engineer",
+  "frontend engineer", "backend engineer", "full stack engineer" is one step,
+  not four runs;
+- the **profile** its resumes are written with: one saved profile of the
+  board's region, or **Route by title** (see *Routing* below);
+- **New jobs at most**, 1–50, counted across all the step's titles;
+- **Apply to the jobs it saves**, on for a new step.
+
+**New plan** opens the editor; **Save plan** checks the whole plan and lists
+every reason it cannot be saved, each naming its step: a board BidBot cannot
+read, a profile that is not saved, a profile or routing rule of the other
+region, a step with no title, a cap out of range, a time that is not `HH:MM`.
+
+Each plan has **days** and **start times** (local, 24-hour, e.g.
+`08:30, 13:30`), and **Run on its schedule** to switch it on or off. **Run
+now** starts a plan at once, from its first step. **Edit** and **Delete**
+(press it twice) do what they say.
+
+### How a plan runs
+
+A plan runs as its (step, title) pairs, one after another. Each pair is an
+ordinary run, exactly as if Start had been pressed with that board and title:
+the same region check, duplicate filter, visits, generation and save. A pair
+starts only when the previous pair's board has finished its harvest and both
+queues are empty. A posting found under two titles of a step is read once.
+
+- **One run at a time.** A slot that comes while any run is active — a plan's
+  or one you started — is skipped and recorded; **Run now** says why it cannot
+  start. **Start** on the Generate tab is refused while a plan runs.
+- **Stop** on the Generate tab ends the whole plan: the running pair stops as
+  a run you started would, and the steps after it do not run.
+- **Pause scheduled starts** stops every scheduled start until it is switched
+  off again. **Run now** still works.
+- **The worker can be suspended mid-plan.** The plan is written down beside
+  the run it is doing; the watchdog alarm picks it up within a minute,
+  finishes the pair that was running and goes on with the next. No pair runs
+  twice.
+
+### Routing
+
+A step set to **Route by title** lets each job's title choose its profile.
+Settings → Automation → **Routing** holds, per **Region**, an ordered list of
+rules — some **title words** and the profile they **send to** — and a
+**Fallback profile**. A job goes to the profile of the first rule any of whose
+words match its title, by the same whole-word rule the boards search with
+("big data" matches "Senior Big Data Engineer", "data" does not match
+"Metadata"); with no match, to the fallback. **Add rule**, **Move up**,
+**Move down** and **Remove** edit the list; **Save routing** checks and keeps
+it.
+
+Everything about a routed job follows its profile: the duplicate check's
+applicant, the prompt, master resume, fixed summary and resume style it is
+written with, and the country tab it is saved under. Its row on the Generate
+tab names the profile and the rule that chose it, and the run's history counts
+jobs per profile.
+
+A rule may only name profiles of its own region; one that names the other
+region's is refused, and so is a plan whose routing could send a job to one.
+
+**The EU defaults.** A template cannot be saved under its own name, so a
+profile remembers which template it was loaded from. Once you have saved one
+profile from *EU · Data engineer* and one from *EU · Full stack*, EU routing —
+until you edit it — offers: `data engineer`, `big data`, `etl`,
+`data platform`, `analytics engineer` → the profile saved from *EU · Data
+engineer*, everything else → the one saved from *EU · Full stack*.
+
+### Chrome must be open
+
+The schedule lives in the extension, so **Chrome must be open and the
+computer awake** for a plan to start. A slot missed while Chrome was closed or
+the computer asleep still runs if Chrome comes back within the **late-start
+window** (default 120 minutes); later than that it is recorded as missed. A
+computer that slept through two slots runs once when it wakes, not twice.
+
+The Automation tab and the Generate tab both show the **next start**.
+
 ## What a caught item shows
 
 Every row is a job the collector did **not** already have — duplicates are
@@ -865,6 +948,8 @@ to `0` — it is the only place the threshold appears.
 | `presets/eu-fixed-summary.txt` | The summary every EU resume carries |
 | `presets/eu-fullstack-prompt.txt`, `presets/eu-data-engineer-prompt.txt` | The prompts of the two EU templates |
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
+| `automation.js`  | Bid plans, their schedule and title routing: the rules, with no `chrome.*` calls — imported by `background.js` and by the tests |
+| `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
 | `sidepanel.js`   | Live rendering |

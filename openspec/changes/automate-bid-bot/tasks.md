@@ -7,22 +7,22 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 
 ## 1. Plan runner (phase 1)
 
-- [ ] 1.1 Plan storage and validation in the worker (`LIST_PLANS`, `SAVE_PLAN`, `DELETE_PLAN`): steps of board, titles, profile or route, cap, Apply switch (on for a new step); refuse unsupported boards, missing profiles and region mismatches. Verify in the worker test harness: each refusal names its step; a valid plan round-trips.
-- [ ] 1.2 Run a plan as (step, title) pairs through the existing START path, starting each pair when the stream has ended and the queue is empty, and keeping the board's `seen` set across a step's titles. Verify in the harness with stubbed tabs: four titles run in order; a card found under two titles is visited once.
-- [ ] 1.3 Plan progress in `chrome.storage.session`, resumed by the watchdog. Verify: restarting the harness worker mid-step finishes that step's queue, then starts the next step, and repeats no finished step.
-- [ ] 1.4 Stop ends the plan; a pause switch blocks scheduled starts. Verify: Stop during step 2 of 5 leaves steps 3–5 unrun and the plan recorded as stopped.
+- [x] 1.1 Plan storage and validation in the worker (`LIST_PLANS`, `SAVE_PLAN`, `DELETE_PLAN`): steps of board, titles, profile or route, cap, Apply switch (on for a new step); refuse unsupported boards, missing profiles and region mismatches. Verify in the worker test harness: each refusal names its step; a valid plan round-trips.
+- [x] 1.2 Run a plan as (step, title) pairs through the existing START path, starting each pair when the stream has ended and the queue is empty, and keeping the board's `seen` set across a step's titles. Verify in the harness with stubbed tabs: four titles run in order; a card found under two titles is visited once.
+- [x] 1.3 Plan progress in `chrome.storage.session`, resumed by the watchdog. Verify: restarting the harness worker mid-step finishes that step's queue, then starts the next step, and repeats no finished step.
+- [x] 1.4 Stop ends the plan; a pause switch blocks scheduled starts. Verify: Stop during step 2 of 5 leaves steps 3–5 unrun and the plan recorded as stopped.
 
 ## 2. Schedule (phase 1)
 
-- [ ] 2.1 Slots from days and times per plan; one alarm for the next slot; skip when a run is active; grace window for missed slots. Verify with a fake clock: busy slot skipped, slot 1 h late runs, slot 3 h late recorded missed.
-- [ ] 2.2 Panel: Settings → Automation tab with plans (steps, titles, profile or route, cap), schedule, pause switch; Generate shows the next start. Verify in the verify harness (headless Chrome): create, edit and delete a plan; refusals show; next start text matches the schedule.
-- [ ] 2.3 README section for plans and the schedule (Chrome must be open; grace window; one run at a time). Verify every control it names exists.
+- [x] 2.1 Slots from days and times per plan; one alarm for the next slot; skip when a run is active; grace window for missed slots. Verify with a fake clock: busy slot skipped, slot 1 h late runs, slot 3 h late recorded missed.
+- [x] 2.2 Panel: Settings → Automation tab with plans (steps, titles, profile or route, cap), schedule, pause switch; Generate shows the next start. Verify in the verify harness (headless Chrome): create, edit and delete a plan; refusals show; next start text matches the schedule.
+- [x] 2.3 README section for plans and the schedule (Chrome must be open; grace window; one run at a time). Verify every control it names exists.
 
 ## 3. Routing (phase 1)
 
-- [ ] 3.1 Routing rules per region with fallback; refuse cross-region rules; default EU rules once both EU templates are saved. Verify in the harness: "Senior Big Data Engineer" → data profile; "Backend Developer (Go)" → fallback; cross-region rule refused.
-- [ ] 3.2 Resolve the profile per job for duplicate check, generation and save (country tab). Verify: a routed job's `/get-item` and `/save-data` carry the routed applicant and country; the job row shows the profile used.
-- [ ] 3.3 Panel: routing editor under Automation; README routing section. Verify in the verify harness: rules can be added, reordered and removed, and the defaults appear.
+- [x] 3.1 Routing rules per region with fallback; refuse cross-region rules; default EU rules once both EU templates are saved. Verify in the harness: "Senior Big Data Engineer" → data profile; "Backend Developer (Go)" → fallback; cross-region rule refused.
+- [x] 3.2 Resolve the profile per job for duplicate check, generation and save (country tab). Verify: a routed job's `/get-item` and `/save-data` carry the routed applicant and country; the job row shows the profile used.
+- [x] 3.3 Panel: routing editor under Automation; README routing section. Verify in the verify harness: rules can be added, reordered and removed, and the defaults appear.
 
 ## 4. Safety and accounting (phase 2)
 

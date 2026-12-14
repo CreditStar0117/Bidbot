@@ -65,8 +65,10 @@ A plan has days of the week and one or more start times. One alarm is kept for t
 A step names either a profile or *route by title*. Routing rules live on the active profile's region: an ordered list of `{ words, profile }`, using the same whole-word title rule as the boards, plus a fallback profile. For each job, generation, the country tab (`user`) and the duplicate check's applicant all come from the routed profile. Every routed profile must have the step board's region; a plan that breaks this is refused when it is saved, not at 3 a.m.
 
 The EU templates ship a default rule set:
-- data titles go to *EU · Data engineer*: `data engineer`, `big data`, `etl`, `data platform`, `analytics engineer`;
-- everything else goes to *EU · Full stack*.
+- data titles go to the profile saved from *EU · Data engineer*: `data engineer`, `big data`, `etl`, `data platform`, `analytics engineer`;
+- everything else goes to the profile saved from *EU · Full stack*.
+
+A template cannot be saved under its own name (the EU-bid change refuses it, so a template is never shadowed). A profile therefore records the template it was loaded from (`template`), and the defaults point at the saved profiles made from each, once both exist.
 
 ### 4. The quality gate checks what the prompt promised
 
