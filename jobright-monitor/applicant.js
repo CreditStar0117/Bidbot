@@ -250,7 +250,7 @@ export function detailsOf(profile = {}) {
   return {
     name: { first, middle, last, full: [first, middle, last].filter(Boolean).join(" ") },
     email: clean(p.apEmail),
-    phone: { code, number, full: [code, number].filter(Boolean).join(" ") },
+    phone: { code, number, full: [code, number].filter(Boolean).join(" "), country: clean(p.apCountry) },
     address: { ...address, line: [address.street, address.city, address.postcode, address.state, address.country].filter(Boolean).join(", ") },
     links: { linkedin: clean(p.apLinkedIn), github: clean(p.apGitHub), portfolio: clean(p.apPortfolio) },
     workAuth: parsePairs(p.apWorkAuth, "work authorisation").map,

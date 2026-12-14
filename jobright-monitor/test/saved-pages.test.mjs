@@ -208,8 +208,9 @@ async function engineAlone(n, file, url) {
 
 async function filledNotSubmitted({ job, page, before }, host) {
   assert.equal(job.state, "waiting-approval", JSON.stringify(job.need || job.fields?.filter((f) => !f.kept)));
+  assert.equal(job.adapter, null, "the engine alone");
   assert.equal(job.mode, "supervised", "no adapter: the person approves");
-  assert.equal(Applying.siteMode({ host, adapter: Applying.adapterFor?.(host) ?? null }), "supervised");
+  if (host) assert.equal(Applying.siteMode({ host, adapter: Applying.adapterFor(host) }), "supervised");
   const answered = job.fields.filter((f) => f.allowed && f.value !== null && f.value !== undefined);
   assert.ok(answered.length >= 5, `filled ${answered.length} fields`);
   assert.deepEqual(answered.filter((f) => !f.kept).map((f) => f.question), [], "every answered field was kept by the page");
@@ -231,10 +232,12 @@ try {
     assert.ok(run.job.fields.some((f) => f.source === "generated" && f.kept), "the open Calypso question has a generated answer");
   });
 
-  await test("10.6 a Lever form with no adapter yet: filled, waiting for Approve, not submitted", async () => {
+  // Lever has an adapter now (10.1); here it is not loaded, and the engine
+  // fills Lever's form by itself.
+  await test("10.6 Lever's form with the engine alone (its adapter not loaded): filled, waiting for Approve, not submitted", async () => {
     const url = "https://jobs.lever.co/palantir/ac978161/apply";
     const run = await engineAlone(2, "lever/form", url);
-    await filledNotSubmitted(run, "jobs.lever.co");
+    await filledNotSubmitted(run, null);
     const heard = run.job.fields.find((f) => /how you heard/i.test(f.question));
     assert.ok(heard?.kept, `“how you heard” answered: ${JSON.stringify(heard)}`);
   });

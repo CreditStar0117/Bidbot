@@ -133,10 +133,41 @@
     el.dispatchEvent(new KeyboardEvent("keyup", init));
   }
 
+  // Focus, as a click gives it. In a tab that is not the focused window,
+  // focus() moves the caret but fires no focus events, and widgets that track
+  // focus (React-Select's isFocused) never notice: they get the events here.
+  function focusOn(el) {
+    if (!el?.focus) return;
+    const doc = el.ownerDocument;
+    if (doc.activeElement === el) return;
+    let fired = false;
+    const mark = () => (fired = true);
+    el.addEventListener("focus", mark, { once: true });
+    el.focus();
+    el.removeEventListener("focus", mark);
+    if (!fired && doc.activeElement === el) {
+      el.dispatchEvent(new FocusEvent("focus"));
+      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    }
+  }
+
+  // Typed: the last key's keydown, the value through the element's own
+  // setter, the input event, then the key's keyup. Some widgets start their
+  // lookup on keydown (Lever's location box) or open their suggestions only
+  // on keyup (Greenhouse's).
   function typeValue(el, value) {
-    el.focus?.();
+    focusOn(el);
+    const last = String(value ?? "").slice(-1);
+    const stroke = last && {
+      key: last,
+      code: /[a-z]/i.test(last) ? `Key${last.toUpperCase()}` : /\d/.test(last) ? `Digit${last}` : last === " " ? "Space" : "Unidentified",
+      bubbles: true,
+      cancelable: true
+    };
+    if (stroke) el.dispatchEvent(new KeyboardEvent("keydown", stroke));
     nativeSetter(el).call(el, value);
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+    if (stroke) el.dispatchEvent(new KeyboardEvent("keyup", stroke));
     fire(el, "change");
   }
 
@@ -220,12 +251,24 @@
     return el.closest("label");
   }
 
-  // A label's own words, without the options of a select inside it.
+  // A label's own words, without the options of a select inside it, and
+  // without what the page hides in it ("Analyzing resume.", "No location
+  // found") — read from the live label, where styles apply, not a copy.
+  const NOT_WORDS = "select, option, textarea, input, [role=listbox], script, style";
   function ownText(node) {
     if (!node) return "";
-    const copy = node.cloneNode(true);
-    copy.querySelectorAll("select, option, textarea, input, [role=listbox], script, style").forEach((n) => n.remove());
-    return textOf(copy);
+    const showing = shown(node);
+    const parts = [];
+    const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const parent = t.parentElement;
+      if (!parent) continue;
+      const skipped = parent.closest(NOT_WORDS);
+      if (skipped && node.contains(skipped)) continue;
+      if (showing && parent !== node && !shown(parent)) continue;
+      parts.push(t.data);
+    }
+    return squash(parts.join(""));
   }
 
   const idsText = (doc, ids) =>
@@ -258,14 +301,21 @@
   // "Cover letter") is on the group around it.
   const ACTION_LABEL = /^(attach|upload|browse|choose( a)? file|select( a)? file|add( a)? file|[iî]ncarc[aă]|ata[sș]eaz[aă])$/i;
 
+  // A file field's label can end with its button's words ("Resume/CV ✱
+  // ATTACH RESUME/CV" on Lever): after the required mark, or in capitals,
+  // they are not part of the question.
+  const ACTION_TAILS = [/(?<=[✱*])\s*(attach|upload|browse|choose|select|add)\b[^✱*]*$/i, /\s+(ATTACH|UPLOAD|BROWSE|CHOOSE|SELECT|ADD)\b[^a-z✱*]*$/];
+
   function rawQuestion(el, root) {
     const own = labelQuestion(el, root);
-    if ((el.getAttribute("type") || "").toLowerCase() === "file" && ACTION_LABEL.test(cleanQuestion(own))) {
+    if ((el.getAttribute("type") || "").toLowerCase() !== "file") return own;
+    if (ACTION_LABEL.test(cleanQuestion(own))) {
       const group = el.closest('[role="group"], fieldset');
       const named = group ? groupQuestion(group, root) : "";
       if (named && !ACTION_LABEL.test(cleanQuestion(named))) return named;
     }
-    return own;
+    const trimmed = ACTION_TAILS.reduce((q, tail) => q.replace(tail, ""), own);
+    return trimmed.replace(/[✱*\s]/g, "") ? trimmed : own;
   }
 
   function labelQuestion(el, root) {
@@ -418,6 +468,32 @@
     return !!tel && root.contains(tel) && dialPickerOf(tel) === select;
   }
 
+  // A dial-code picker that is a combobox (React-Select and the like) in the
+  // phone's own small group, named for the country or the code: Greenhouse's
+  // "Country" beside its phone box, whose options read "Romania +40". Its
+  // options show only when it is open, so it is known by where it is.
+  const DIAL_LABEL = /\b(country|code|prefix|dial|tara)\b/i;
+  const combosIn = (group, except) =>
+    [...group.querySelectorAll('input[role="combobox"], [role="combobox"]:not(input)')].filter(
+      (c) => c !== except && !c.closest(".iti, .intl-tel-input")
+    );
+  function comboDialPickerOf(input) {
+    for (let group = input.parentElement, depth = 0; group && depth < 6; group = group.parentElement, depth++) {
+      if (!group.matches('fieldset, [class*="phone" i]')) continue;
+      const combos = combosIn(group, input);
+      if (!combos.length) continue;
+      const fields = [...group.querySelectorAll(CANDIDATES)].filter((c) => !c.closest(".iti, .intl-tel-input") || c === input);
+      if (combos.length !== 1 || fields.length > 3) return null;
+      return DIAL_LABEL.test(cleanQuestion(labelQuestion(combos[0], group))) ? combos[0] : null;
+    }
+    return null;
+  }
+  function isComboDialPicker(el, root) {
+    const group = el.closest("fieldset") || el.closest('[class*="phone" i]');
+    const tel = group?.querySelector('input[type="tel"]');
+    return !!tel && root.contains(tel) && comboDialPickerOf(tel) === el;
+  }
+
   function discover(root = formRoot()) {
     registry.clear();
     const fields = [];
@@ -426,6 +502,7 @@
     for (const el of root.querySelectorAll(CANDIDATES)) {
       if (grouped.has(el) || !eligible(el)) continue;
       if (el.tagName === "SELECT" && isDialPicker(el, root)) continue;
+      if (el.getAttribute("role") === "combobox" && isComboDialPicker(el, root)) continue;
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute("type") || "").toLowerCase();
 
@@ -563,7 +640,7 @@
     const el = entry.el;
     const option = [...el.options].find((o) => same(o.text, value)) || [...el.options].find((o) => o.value === String(value));
     if (!option) return result(entry, false, { error: `no option "${value}"` });
-    el.focus();
+    focusOn(el);
     nativeSetter(el).call(el, option.value);
     fire(el, "input");
     fire(el, "change");
@@ -630,7 +707,7 @@
 
   async function openDropdown(entry) {
     const el = entry.el;
-    el.focus?.();
+    focusOn(el);
     const control = controlOf(entry);
     control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
     if (el.tagName !== "INPUT") el.click();
@@ -677,7 +754,6 @@
     const match = () => visibleOptions(entry).find((o) => same(textOf(o), want)) || null;
     let option = null;
     if (el.tagName === "INPUT") {
-      el.focus();
       typeValue(el, want);
       option = await waitFor(match, 2500);
       if (!option) {
@@ -708,10 +784,10 @@
     const city = squash(value?.city ?? value);
     const country = squash(value?.country ?? "");
     const has = (o, s) => !s || fold(textOf(o)).includes(fold(s));
-    el.focus();
     typeValue(el, city);
+    // A place lookup can be slow: the suggestions are waited for.
     const option =
-      (await waitFor(() => visibleOptions(entry).find((o) => has(o, city) && has(o, country)) || null, 4000)) ||
+      (await waitFor(() => visibleOptions(entry).find((o) => has(o, city) && has(o, country)) || null, 8000)) ||
       visibleOptions(entry).find((o) => has(o, city)) ||
       null;
     if (option) {
@@ -720,8 +796,10 @@
     }
     leave(el);
     await settle();
-    const now = dropdownShown(entry) || el.value;
-    return result(entry, fold(now).includes(fold(city)), option ? {} : { error: `no suggestion for "${city}"` });
+    // Kept only when a suggestion was picked: the words typed into the box
+    // are not a chosen place.
+    const now = dropdownShown(entry) || (entry.widget ? "" : el.value);
+    return result(entry, !!option && fold(now).includes(fold(city)), option ? {} : { error: `no suggestion for "${city}"` });
   }
 
   const digits = (s) => String(s || "").replace(/\D+/g, "");
@@ -733,6 +811,26 @@
     const code = digits(value?.code);
     const number = squash(value?.number ?? value);
     const full = squash(value?.full ?? number);
+    const combo = code ? comboDialPickerOf(el) : null;
+    if (combo) {
+      const pick = { el: combo, kind: "dropdown", widget: widgetOf(combo) };
+      const options = await openDropdown(pick);
+      const country = fold(value?.country || "");
+      const withCode = options.filter((o) => digits(textOf(o).match(DIAL)?.[0]) === code);
+      const option = withCode.find((o) => country && fold(textOf(o)).startsWith(country)) || withCode[0] || null;
+      if (option) {
+        press(option);
+        await settle(120);
+      } else {
+        await closeDropdown(pick);
+      }
+      typeValue(el, number);
+      leave(el);
+      await settle();
+      const chosen = dropdownShown(pick);
+      const codeKept = !!option && digits(chosen.match(DIAL)?.[0] || chosen) === code;
+      return result(entry, codeKept && digits(el.value).endsWith(digits(number)), { code: chosen || null });
+    }
     const iti = el.closest(".iti, .intl-tel-input");
     if (iti && code) {
       const flag = iti.querySelector(".iti__selected-country, .iti__selected-flag, .selected-flag, button[aria-haspopup]");
@@ -779,7 +877,7 @@
   async function setRichText(entry, value) {
     const el = entry.el;
     const text = String(value ?? "");
-    el.focus();
+    focusOn(el);
     document.execCommand("selectAll", false);
     document.execCommand("insertText", false, text);
     leave(el);
@@ -808,7 +906,11 @@
     const zone = el.closest(DROP) || adapter?.dropZone?.(el) || null;
     const area = zone || el.closest("fieldset, [class*='field' i], [class*='upload' i]") || el.parentElement;
 
-    const nameShows = () => names.every((n) => (area?.textContent || "").includes(n));
+    // The page may replace the box around the input once a file is in
+    // (Greenhouse shows the file in its place): the name is looked for in the
+    // field's group too, which stays.
+    const group = el.closest('[role="group"], fieldset');
+    const nameShows = () => names.every((n) => [area, group].some((a) => a?.isConnected && (a.textContent || "").includes(n)));
     const inInput = () => names.every((n) => [...(el.files || [])].some((f) => f.name === n));
 
     el.files = list.files;
@@ -823,8 +925,12 @@
     }
     // Uploaded once the name shows, or the input holds the file and nothing
     // is still in progress.
-    const busy = () => !!area?.querySelector('[role="progressbar"]:not([aria-valuenow="100"]), progress:not([value="100"])');
+    const busy = () =>
+      [area, group].some((a) => a?.isConnected && !!a.querySelector('[role="progressbar"]:not([aria-valuenow="100"]), progress:not([value="100"])'));
     if (!ok && inInput()) ok = (await waitFor(() => !busy() || null, 8000)) && inInput();
+    // The input replaced by an upload in progress: done when the progress
+    // ends and the file's name shows.
+    if (!ok && busy()) ok = (await waitFor(() => !busy() || null, 30000)) && nameShows();
     return { ...result(entry, !!ok), files: names };
   }
 
@@ -1088,10 +1194,17 @@
     APPLY_CHECK: () => ({ situation: situation(document), confirmation: confirmation(document), validation: validation(formRoot()) })
   };
 
+  // An adapter takes the page when the page is on one of its hosts. A saved
+  // page names the site it came from in its <base>, so the tests' copies are
+  // matched as the site's own pages are.
   function use(own) {
     const hosts = own?.hosts || [];
-    const host = location.hostname.toLowerCase();
-    if (!hosts.length || hosts.some((h) => host === h || host.endsWith(`.${h}`))) adapter = own;
+    const on = (host) => hosts.some((h) => host === h || host.endsWith(`.${h}`));
+    let based = "";
+    try {
+      based = new URL(document.baseURI).hostname.toLowerCase();
+    } catch {}
+    if (!hosts.length || on(location.hostname.toLowerCase()) || on(based)) adapter = own;
     return adapter === own;
   }
 
@@ -1109,7 +1222,14 @@
     formatDate,
     waitFor,
     press,
-    typeValue
+    typeValue,
+    focusOn,
+    leave,
+    settle: (ms) => settle(ms),
+    shown,
+    textOf,
+    fold,
+    squash
   };
 
   chrome.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
