@@ -64,7 +64,9 @@ export const ADAPTERS = [
   },
   { name: "lever", hosts: ["jobs.lever.co", "jobs.eu.lever.co"], file: "apply-lever.js" },
   { name: "ashby", hosts: ["jobs.ashbyhq.com"], file: "apply-ashby.js" },
-  { name: "workable", hosts: ["apply.workable.com"], file: "apply-workable.js" }
+  { name: "workable", hosts: ["apply.workable.com"], file: "apply-workable.js" },
+  { name: "teamtailor", hosts: ["teamtailor.com"], file: "apply-teamtailor.js" },
+  { name: "recruitee", hosts: ["recruitee.com"], file: "apply-recruitee.js" }
 ];
 
 export const adapterFor = (host) =>
@@ -564,7 +566,7 @@ export function createApplier(deps) {
           try {
             await chrome.scripting.executeScript({
               target: { tabId, frameIds: [f.frameId] },
-              files: ["pagecheck.js", "content-apply-kit.js", ...(adapter ? [adapter.file] : [])]
+              files: ["pagecheck.js", "applylink.js", "content-apply-kit.js", ...(adapter ? [adapter.file] : [])]
             });
             ping = await ask(tabId, { type: "APPLY_PING" }, f.frameId, 3000).catch(() => null);
           } catch {
@@ -625,19 +627,25 @@ export function createApplier(deps) {
   }
 
   // From the posting to the form (design decision 9): the form on the page
-  // or in one of its frames; else one hop through the Apply control — a
-  // link followed, or the board's control pressed, adopting a tab it opens.
+  // or in one of its frames; else through the Apply control — a link
+  // followed, or the page's control pressed, adopting a tab it opens. Two
+  // hops at most: a board's Apply often leads to the ATS's own posting, whose
+  // Apply then opens the form (Lever's /apply, Recruitee's /c/new, a form
+  // drawn over the posting).
   async function locate(job) {
     let found = null;
-    for (let hop = 0; hop < 2; hop++) {
+    for (let hop = 0; hop < 3; hop++) {
       const tab = await settleTab(job);
       const host = hostOf(tab.url);
       if (EXCLUDED_APPLY.test(host || "")) return { excluded: host };
       found = await findForm(job.tabId);
       if (!found.none) return found;
-      if (hop === 1) break;
+      if (hop === 2) break;
 
-      const known = job.target?.kind && !["unknown", "none"].includes(job.target.kind) && !job.hopped ? job.target : null;
+      // What the board said when the job was read, on the board's page only:
+      // once there, the page in the tab is asked.
+      const here = job.target?.kind === "link" && job.target.url === tab.url;
+      const known = job.target?.kind && !["unknown", "none"].includes(job.target.kind) && !job.hopped && !here ? job.target : null;
       const target = known || (await ask(job.tabId, { type: "FIND_APPLY" }, 0, 5000).catch(() => null));
       job.hopped = true;
       if (!target || target.kind === "none") break;
@@ -647,7 +655,8 @@ export function createApplier(deps) {
       if (target.kind === "link" && target.url) {
         const to = hostOf(target.url);
         if (EXCLUDED_APPLY.test(to || "")) return { excluded: to };
-        if (target.url !== tab.url) await chrome.tabs.update(job.tabId, { url: target.url });
+        if (target.url === tab.url) break;
+        await chrome.tabs.update(job.tabId, { url: target.url });
         continue;
       }
       if (target.kind === "board") {
@@ -754,7 +763,9 @@ export function createApplier(deps) {
     for (const field of scan.fields.filter((f) => f.kind === "file")) {
       const a = Answers.answerField(field, ctx);
       if (!a.allowed || !a.value) {
-        if (field.required) unanswered.push({ question: field.question, kind: field.kind, options: [], why: a.why });
+        // One the person has put in themselves (a video recorded in the
+        // tab before Continue) is answered.
+        if (field.required && !field.value) unanswered.push({ question: field.question, kind: field.kind, options: [], why: a.why });
         continue;
       }
       const got = await fileOf(job, a.value.file, a.value.format, ctx.details);
@@ -1230,6 +1241,11 @@ export function createApplier(deps) {
       await sleep(1000);
       const seen = await lookForConfirmation(job.tabId).catch(() => null);
       if (seen?.confirmation) return confirmed(job, seen.confirmation, by);
+      // The site turned the submission away because an application is
+      // already on file (Recruitee's "You've already applied for this job").
+      if (seen?.situation?.kind === "already-applied") {
+        return finish(job, "already-applied", `${seen.situation.reason} (said after submit was pressed)`);
+      }
       if (seen?.situation?.kind === "challenge") {
         return needsYou(job, { kind: "challenge", reason: `${seen.situation.reason} after submit was pressed — complete it in the tab, then press Continue` });
       }

@@ -21,7 +21,9 @@ const URLS = process.argv.slice(2).length
       "https://job-boards.greenhouse.io/embed/job_app?for=pingidentity&token=8975015002",
       "https://jobs.lever.co/palantir/ac978161-6f46-4f6b-ad9e-a258e642751c/apply",
       "https://jobs.ashbyhq.com/ashby/d42f68db-6279-49e4-8e85-bf41539e92a8/application",
-      "https://apply.workable.com/huggingface/j/81B46579FE/apply/"
+      "https://apply.workable.com/huggingface/j/81B46579FE/apply/",
+      "https://windsorai.teamtailor.com/jobs/8436730-backend-engineer/applications/new",
+      "https://miaplatform.recruitee.com/o/software-engineer-4/c/new"
     ];
 
 // Answers a person would have given these forms' own questions once.
@@ -35,7 +37,15 @@ const STORED = [
   ["Github profile", "https://github.com/example-applicant"],
   ["Can you confirm that everything in this application is true and your own, including your experience and identity?", "YES"],
   ["Did you start your first written answer below with the exact phrase we asked for in the job description?", "NO"],
-  ["Do you have a public track record of open-source contributions, such as merged pull requests to libraries, or projects you've authored or actively maintain?", "NO"]
+  ["Do you have a public track record of open-source contributions, such as merged pull requests to libraries, or projects you've authored or actively maintain?", "NO"],
+  ["Are you open to working under a full remote work model?", "Yes"],
+  ["Have you worked with Linux and Docker in production environments?", "Both"],
+  ["How many years of professional experience do you have writing Python in production?", "5"],
+  ["This is a contractor role. are you interested/eligable to work as contractor?", "Yes"],
+  ["Do you have professional experience building or managing products involving data integrations, APIs, analytics, ETL, or martech?", "Yes"],
+  ["Locations", "Sofia - Bulgaria"],
+  ["Are you open to a hybrid work model at our Milan office?", "No"],
+  ["Do you have experience working at an agency or for an external client?", "No"]
 ]
   .map(([q, a]) => `Q: ${q}\nA: ${a}`)
   .join("\n\n");

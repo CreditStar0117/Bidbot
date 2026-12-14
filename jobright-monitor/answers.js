@@ -472,6 +472,8 @@ export function matchOption(answer, options, { intent = null } = {}) {
 // ---------------------------------------------------------------------------
 
 const FILE_KINDS = new Set(["file"]);
+// An accept list of nothing but video types or extensions.
+const VIDEO_ONLY = /^\s*(video\/[^,]*|\.(mp4|mpg|mpeg|avi|mov|mkv|wmv|ogv|webm|flv|m4v))(\s*,\s*(video\/[^,]*|\.(mp4|mpg|mpeg|avi|mov|mkv|wmv|ogv|webm|flv|m4v)))*\s*$/i;
 const CHOICE_KINDS = new Set(["select", "dropdown", "radio", "checkboxes"]);
 const OPEN_INTENTS = new Set(["why_company", "additional_info"]);
 
@@ -634,8 +636,13 @@ export function answerField(field, ctx) {
     return { value, source, confidence, intent: intent?.intent || null, protected: !!intent?.protected, allowed, why: allowed ? null : `only a guess for "${field.question}"` };
   };
 
-  // Files: the resume, the cover letter; anything else is the person's.
+  // Files: the resume, the cover letter; anything else is the person's. A
+  // video answer (Recruitee's recorder, an upload that takes only video) is
+  // recorded by the person in the tab.
   if (FILE_KINDS.has(field.kind)) {
+    if (field.widget === "video" || VIDEO_ONLY.test(field.accept || "")) {
+      return none(`"${field.question}" asks for a video: record it in the tab, then press Continue`);
+    }
     const which = intent?.intent === "cover_letter" ? "cover" : intent?.intent === "resume" || /resume|cv|curriculum/i.test(field.question) ? "resume" : null;
     if (!which) return none(`no file for "${field.question}"`);
     const format = pickFile(field.accept);
@@ -700,6 +707,11 @@ export function answerField(field, ctx) {
       return done(hit.option, hit.confidence === "exact" ? source : "option", hit.confidence);
     }
     const text = typeof value === "object" ? value.text || value.full || "" : String(value);
+    // A number box takes the number alone: "91000 EUR" is 91000, "30 days" 30.
+    if (field.kind === "number") {
+      const n = numberIn(text);
+      return n !== null ? done(n, source) : none(`"${text}" is not a number for "${field.question}"`);
+    }
     return done(fitText(text, field.maxLength), source);
   }
 
@@ -714,6 +726,18 @@ export function answerField(field, ctx) {
   }
 
   return none(field.required ? `no answer for "${field.question}"` : null);
+}
+
+// The first number in an answer, its thousands separators dropped:
+// "91,000 EUR" → "91000", "€ 4.500" → "4500", "60k" → "60000",
+// "2.5 years" → "2.5".
+export function numberIn(text) {
+  const m = String(text ?? "")
+    .replace(/(\d)[,.\s\u00a0'](?=\d{3}(?!\d))/g, "$1")
+    .match(/(-?\d+(?:[.,]\d+)?)\s*(k\b)?/i);
+  if (!m) return null;
+  const n = m[1].replace(",", ".");
+  return m[2] ? String(Math.round(Number(n) * 1000)) : n;
 }
 
 // Text cut to a limit at the last sentence (or word) that fits.

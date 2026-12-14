@@ -17,8 +17,9 @@
 // adapter (apply-<site>.js) calls BidbotApplyKit.use({ ... }) to override only
 // what the engine cannot guess: the form root, its steps, a widget with its
 // own behaviour, its confirmation, its "already applied" and "closed" pages,
-// a field to leave alone (ignore) and a group of checkboxes that are one
-// question (groupOf).
+// a field to leave alone (ignore), a control the page hides that still stands
+// for a question (include: Recruitee's video answer) and a group of
+// checkboxes that are one question (groupOf).
 
 (() => {
   if (globalThis.BidbotApplyKit) return;
@@ -71,6 +72,16 @@
     const style = getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden") return false;
     return el.getClientRects().length > 0;
+  }
+
+  // In a part of the page that is switched off (display: none on it or
+  // around it, as a closed tab is): not a form that fades in, or one laid
+  // out with display: contents.
+  function switchedOff(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      if (getComputedStyle(n).display === "none") return true;
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------
@@ -228,11 +239,18 @@
 
   function eligible(el) {
     if (el.disabled || el.closest("[data-bidbot-ignore]") || adapter?.ignore?.(el)) return false;
+    if (adapter?.include?.(el)) return true;
     const tag = el.tagName.toLowerCase();
     if (tag === "input") {
       const type = (el.getAttribute("type") || "text").toLowerCase();
       if (SKIP_TYPES.has(type)) return false;
-      if (type === "file") return true; // usually hidden behind a styled button
+      // Usually hidden behind a styled button, so its own looks say nothing;
+      // but a form that is itself hidden (Recruitee's form waits in a hidden
+      // tab on the posting) is not the page's form yet.
+      if (type === "file") {
+        const form = el.form || el.closest("form");
+        return !form || !switchedOff(form);
+      }
       if (type === "radio" || type === "checkbox") return shown(el) || shown(labelOf(el));
     }
     if (tag === "select" && el.classList.contains("select2-hidden-accessible")) return true;
@@ -256,11 +274,16 @@
   // A label's own words, without the options of a select inside it, and
   // without what the page hides in it ("Analyzing resume.", "No location
   // found") — read from the live label, where styles apply, not a copy.
+  // A required mark spelled out in its own element (often for screen
+  // readers only: Teamtailor's <span class="sr-only">Required</span> beside
+  // its "*") reads as "*", so it leaves the question and marks it required.
   const NOT_WORDS = "select, option, textarea, input, [role=listbox], script, style";
+  const REQUIRED_MARK = /^\(?\s*(required|obligatoriu|obligatorie|pflichtfeld|obligatoire)\s*\)?\.?$/i;
   function ownText(node) {
     if (!node) return "";
     const showing = shown(node);
     const parts = [];
+    const marks = new Set();
     const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     for (let t = walker.nextNode(); t; t = walker.nextNode()) {
       const parent = t.parentElement;
@@ -268,6 +291,11 @@
       const skipped = parent.closest(NOT_WORDS);
       if (skipped && node.contains(skipped)) continue;
       if (showing && parent !== node && !shown(parent)) continue;
+      if (parent !== node && REQUIRED_MARK.test(squash(parent.textContent))) {
+        if (!marks.has(parent)) parts.push(" * ");
+        marks.add(parent);
+        continue;
+      }
       parts.push(t.data);
     }
     return squash(parts.join(""));
@@ -627,7 +655,9 @@
       case "location":
         return dropdownShown(entry);
       case "file":
-        return [...(el.files || [])].map((f) => f.name).join(", ");
+        // A hidden box standing for an upload or a recording holds what the
+        // page made of it.
+        return el.files ? [...el.files].map((f) => f.name).join(", ") : squash(el.value);
       case "richtext":
         return textOf(el);
       default:
@@ -867,11 +897,15 @@
       } else {
         await closeDropdown(pick);
       }
-      typeValue(el, number);
+      // A box that keeps the calling code in its own text ("+39 …", as
+      // react-phone-number-input does on Recruitee) takes the whole number:
+      // the bare number would be read as a calling code.
+      const inText = /^\s*\+/.test(el.value || "");
+      typeValue(el, inText ? `+${code} ${number}` : number);
       leave(el);
       await settle();
       const chosen = dropdownShown(pick);
-      const codeKept = !!option && digits(chosen.match(DIAL)?.[0] || chosen) === code;
+      const codeKept = inText ? digits(el.value).startsWith(code) : !!option && digits(chosen.match(DIAL)?.[0] || chosen) === code;
       return result(entry, codeKept && digits(el.value).endsWith(digits(number)), { code: chosen || null });
     }
     const iti = el.closest(".iti, .intl-tel-input");
@@ -1109,12 +1143,17 @@
   }
 
   const CONFIRM_TEXT =
-    /thank(s| you) for (applying|your (application|interest|submission))|application (has been |was )?(submitted|received|sent|complete)|we('ve| have) received your application|your application (is|has been) (on its way|in|submitted)|aplica[tț]ia (ta |dvs\.? )?a fost (trimis[aă]|[iî]nregistrat[aă]|primit[aă])|mul[tț]umim pentru (aplicare|aplica[tț]ie|candidatur[aă])|candidatura (ta |dvs\.? )?a fost (trimis[aă]|[iî]nregistrat[aă])|vielen dank f[uü]r ihre bewerbung/i;
+    /thank(s| you) for (applying|your (application|interest|submission))|application (has been |was )?(successfully )?(submitted|received|sent|complete)|we('ve| have) received your application|your application (is|has been) (on its way|in|submitted)|aplica[tț]ia (ta |dvs\.? )?a fost (trimis[aă]|[iî]nregistrat[aă]|primit[aă])|mul[tț]umim pentru (aplicare|aplica[tț]ie|candidatur[aă])|candidatura (ta |dvs\.? )?a fost (trimis[aă]|[iî]nregistrat[aă])|vielen dank f[uü]r ihre bewerbung/i;
 
+  // A page that says the person had already applied is no confirmation, even
+  // where it thanks them for their interest (Recruitee's answer to a second
+  // application).
   function confirmation(doc = document) {
     const own = adapter?.confirmation?.(doc);
     if (own) return typeof own === "string" ? own : textOf(doc.body).slice(0, 200);
-    const m = wordsOf(doc.body).match(CONFIRM_TEXT);
+    const body = wordsOf(doc.body);
+    if (adapter?.alreadyApplied?.(doc) || ALREADY.test(body)) return null;
+    const m = body.match(CONFIRM_TEXT);
     return m ? m[0] : null;
   }
 
@@ -1126,7 +1165,7 @@
   const ALREADY =
     /you('ve| have) already applied|already (submitted|sent) (an |your )?application|already applied (for|to) this|ai aplicat deja|a[tț]i aplicat deja|aplicat deja la acest|sie haben sich bereits beworben/i;
   const CLOSED =
-    /no longer accepting applications|(this|the) (job|position|posting|role|vacancy)( you('re| are) looking for)? (is no longer (available|open|active)|has (been )?(closed|expired|filled|removed))|job (posting )?(not found|no longer exists|has expired)|position (has been )?filled|(applications|posting) (are |is )?(now )?closed|anun[tț]ul (a expirat|nu mai este (activ|disponibil))|postul nu mai este disponibil|nu mai (accept[aă]|prime[sș]te) (aplic[aă]ri|candidaturi)|stelle ist (nicht mehr|bereits) (verf[uü]gbar|besetzt)/i;
+    /no longer accepting applications|(we )?could(n['’]?t| not) find (this|the) (job|position|posting|vacancy)|(this|the) (job|position|posting|role|vacancy)( you('re| are) looking for)? (is no longer (available|open|active)|has (been )?(closed|expired|filled|removed))|job (posting )?(not found|no longer exists|has expired)|position (has been )?filled|(applications|posting) (are |is )?(now )?closed|anun[tț]ul (a expirat|nu mai este (activ|disponibil))|postul nu mai este disponibil|nu mai (accept[aă]|prime[sș]te) (aplic[aă]ri|candidaturi)|stelle ist (nicht mehr|bereits) (verf[uü]gbar|besetzt)/i;
   const CODE_FIELD = /one[- ]?time|\botp\b|verification code|security code|confirmation code|6[- ]digit|cod(ul)? de (verificare|confirmare|securitate)/i;
   const CODE_TEXT =
     /we('ve| have)? (sent|emailed|texted) (you )?(a |an )?(\d[- ]digit |verification |one[- ]time |security )?code|enter the (\d[- ]digit |verification )?code|check your (email|phone) for a code|am trimis un cod|introdu(ce[tț]i)? codul/i;
@@ -1288,6 +1327,7 @@
     leave,
     settle: (ms) => settle(ms),
     shown,
+    switchedOff,
     textOf,
     fold,
     squash

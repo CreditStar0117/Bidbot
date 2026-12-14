@@ -1,7 +1,8 @@
 // The locator in the real worker (task 8.4): from the posting to the form —
-// a link followed, a board's Apply pressed and the tab it opens adopted, a
-// form embedded in a frame, apply by email, no form found, LinkedIn never
-// followed, and a site BidBot may not read.
+// a link followed, a board's Apply pressed and the tab it opens adopted, an
+// ATS's own posting followed on to its form, a form embedded in a frame,
+// apply by email, no form found, LinkedIn never followed, and a site BidBot
+// may not read.
 import assert from "node:assert/strict";
 import {
   test, done, until, createChrome, createNetwork, loadWorker, quiet,
@@ -87,6 +88,51 @@ await test("8.4 a board's Apply that opens a new tab: that tab is adopted and it
   assert.ok(form.fills.length >= 4);
 });
 
+// An ATS's own posting page: the kit is there (no form yet), and so is
+// applylink.js, which answers FIND_APPLY and PRESS_APPLY.
+function atsPosting(url, { find, press, then = null }) {
+  const seen = [];
+  let opened = false;
+  pages.set(url, async (m, tab, frameId) => {
+    seen.push(m.type);
+    if (opened && then) return then(m, tab, frameId);
+    if (m.type === "APPLY_PING") return { ok: true, kit: true };
+    if (m.type === "APPLY_SCAN") return { ok: true, url, fields: [], hasForm: false, steps: {}, validation: [], situation: null };
+    if (m.type === "FIND_APPLY") return { ok: true, ...find };
+    if (m.type === "PRESS_APPLY") {
+      opened = true;
+      return { ok: true, pressed: true, ...(await press?.(tab)) };
+    }
+    return undefined;
+  });
+  return seen;
+}
+
+await test("8.4 a board's link to an ATS's own posting: that posting's Apply link is followed to the form", async () => {
+  const form = applyPage({ url: "https://jobs.lever.example/acme/12/apply", steps: [basicFields()] });
+  pages.set(form.url, form.answer);
+  const seen = atsPosting("https://jobs.lever.example/acme/12", { find: { kind: "link", url: form.url, label: "Apply for this job" } });
+  posting("https://remjobs.example/posting/12", { find: { kind: "link", url: "https://jobs.lever.example/acme/12" } });
+  await apply(12, "https://remjobs.example/posting/12", { kind: "link", host: "jobs.lever.example", url: "https://jobs.lever.example/acme/12" });
+  const job = await settled(12);
+  assert.equal(job.state, "waiting-approval", JSON.stringify(job.need));
+  assert.equal(state.tabs.get(job.tabId).url, form.url, "board → the ATS's posting → its form");
+  assert.ok(seen.includes("FIND_APPLY"), "the ATS's posting was asked for its Apply");
+  assert.ok(form.fills.length >= 4);
+});
+
+await test("8.4 an ATS's posting whose Apply opens the form on the same page (an overlay) is pressed, and the form filled there", async () => {
+  const url = "https://acme.teamtailor.example/jobs/13-engineer";
+  const form = applyPage({ url, steps: [basicFields()] });
+  const seen = atsPosting(url, { find: { kind: "board", url, label: "Apply for this job" }, then: form.answer });
+  await apply(13, url, { kind: "unknown", host: "acme.teamtailor.example" });
+  const job = await settled(13);
+  assert.equal(job.state, "waiting-approval", JSON.stringify(job.need));
+  assert.ok(seen.includes("PRESS_APPLY"), "its Apply was pressed");
+  assert.equal(state.tabs.get(job.tabId).url, url, "the same page");
+  assert.ok(form.fills.length >= 4);
+});
+
 await test("8.4 a form embedded in a frame is filled inside its frame", async () => {
   const employer = "https://careers.acme.example/jobs/3";
   const embedded = "https://job-boards.greenhouse.io/embed/job_app?for=acme&token=3";
@@ -138,7 +184,7 @@ await test("8.4 LinkedIn and Indeed are never followed", async () => {
   assert.equal(hadUrl(/indeed\.com/), false);
 });
 
-await test("8.4 no form after the posting and one hop: Needs you, no application form found", async () => {
+await test("8.4 no form after the posting and its Apply: Needs you, no application form found", async () => {
   posting("https://firstengineer.example/posting/7", { find: { kind: "link", url: "https://firm7.example/careers" } });
   pages.set("https://firm7.example/careers", async (m) => (m.type === "APPLY_PING" ? { ok: true, kit: true } : m.type === "APPLY_SCAN" ? { ok: true, fields: [], hasForm: false, steps: {}, validation: [], situation: null } : undefined));
   await apply(7, "https://firstengineer.example/posting/7", { kind: "unknown", host: "firstengineer.example" });
@@ -175,7 +221,7 @@ await test("8.4 a page with the kit missing gets it injected into the frame that
   assert.equal(job.state, "waiting-approval");
   const call = state.executeScript.find((x) => x.files?.includes("content-apply-kit.js"));
   assert.deepEqual(call.target.frameIds, [0]);
-  assert.deepEqual(call.files, ["pagecheck.js", "content-apply-kit.js"]);
+  assert.deepEqual(call.files, ["pagecheck.js", "applylink.js", "content-apply-kit.js"]);
   chrome.scripting.executeScript = run;
 });
 
