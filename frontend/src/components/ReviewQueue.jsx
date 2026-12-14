@@ -1,7 +1,21 @@
 import { useState } from 'react';
 
+/** The reasons BidBot held a submission, stored as a JSON array. */
+function holdReasons(record) {
+  if (!record.hold_reasons) return [];
+  try {
+    const reasons = JSON.parse(record.hold_reasons);
+    return Array.isArray(reasons) ? reasons.map(String) : [];
+  } catch {
+    return [String(record.hold_reasons)];
+  }
+}
+
 /**
  * The human check queue: submissions held back until someone decides.
+ *
+ * Some are held by BidBot itself: a resume that failed its profile's quality
+ * rules twice waits here even when its tab is Automatic, and says why.
  *
  * Nothing here has been written to disk yet — approving is what renders the
  * PDFs and files them, so this is the last point at which a posting can be
@@ -43,6 +57,16 @@ export default function ReviewQueue({ records, onApprove, onReject }) {
                 <a className="queue-url" href={record.job_url} target="_blank" rel="noreferrer">
                   {record.job_url}
                 </a>
+              ) : null}
+              {holdReasons(record).length ? (
+                <div className="queue-held">
+                  <span className="chip warn">Held by BidBot</span>
+                  <ul className="queue-reasons">
+                    {holdReasons(record).map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
               ) : null}
             </div>
             <div className="queue-actions">

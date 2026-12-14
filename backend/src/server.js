@@ -203,6 +203,15 @@ app.post('/save-data', async (req, res) => {
     });
   }
 
+  // Optional: BidBot held this for a person to look at -- an answer that failed
+  // its profile's quality rules twice. A held submission waits in the review
+  // queue whatever its tab's Automatic setting, with the reasons shown there.
+  // Nothing here leaves the request as it always was.
+  const hold = body.hold === true || /^(1|true|yes)$/i.test(String(body.hold ?? ''));
+  const holdReasons = hold && Array.isArray(body.holdReasons)
+    ? body.holdReasons.map((reason) => String(reason ?? '').trim()).filter(Boolean).slice(0, 50)
+    : [];
+
   const userName = String(body.user || '').trim();
   const user = userName ? store.findOrCreateUser(userName, { auto: config.autoByDefault }) : null;
   // A brand-new tab made in passing here still needs telling to every open
@@ -210,7 +219,7 @@ app.post('/save-data', async (req, res) => {
   // import that names a tab nobody has created yet files rows into a tab
   // that never appears in the strip until the page is reloaded.
   if (user) pushUser(user);
-  const auto = user ? Boolean(user.auto) : false;
+  const auto = user && !hold ? Boolean(user.auto) : false;
 
   // A submission may carry no documents at all. A row imported from a
   // spreadsheet of applications already made is a note about a posting with
@@ -227,6 +236,7 @@ app.post('/save-data', async (req, res) => {
     createdAt: date ? date.toISOString() : undefined,
     sent,
     profile: applicant,
+    holdReasons: hold ? holdReasons : null,
   });
 
   if (!auto) {
@@ -236,7 +246,7 @@ app.post('/save-data', async (req, res) => {
     store.saveDraft(id, documents);
     const record = store.get(id);
     pushRecord(record);
-    console.log(`[queued] #${id} ${company} — ${jobTitle}`);
+    console.log(`[${hold ? 'held' : 'queued'}] #${id} ${company} — ${jobTitle}${holdReasons.length ? ` (${holdReasons.join('; ')})` : ''}`);
     return res.status(202).json({ ok: true, id, mode: 'check', status: 'pending', record });
   }
 

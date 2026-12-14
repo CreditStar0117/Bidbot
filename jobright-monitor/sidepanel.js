@@ -253,11 +253,14 @@ function addDetail(key, detail) {
   for (const w of detail.resume?.warnings || []) {
     li.appendChild(tag("job-note warn", w));
   }
+  appendQualityNotes(li, detail.resume);
 
   if (detail.save) {
     li.appendChild(
       detail.save.ok
-        ? tag("job-note saved", detail.resume?.ok ? "Saved with resume" : "Saved to localhost:4500")
+        ? detail.resume?.hold?.length
+          ? tag("job-note warn", "Saved, held for your review — it stays pending until approved")
+          : tag("job-note saved", detail.resume?.ok ? "Saved with resume" : "Saved to localhost:4500")
         : detail.save.duplicate
           ? tag("job-note", "Already applied · not saved again")
           : tag("job-note warn", `Save failed: ${detail.save.error}`)
@@ -663,6 +666,7 @@ function renderManualResult({ resume, save, duplicate, checkError }) {
   for (const w of resume.warnings || []) {
     manualResultEl.appendChild(tag("job-note warn", w));
   }
+  appendQualityNotes(manualResultEl, resume);
 
   showManualStatus(
     save?.ok
@@ -736,7 +740,8 @@ manualGenerateEl.addEventListener("click", async () => {
 // free-text escape hatch, resumeStyle with the built-in list plus any added
 // with Style add, region with US and EU only; the rest are plain inputs and
 // textareas, read and written the same way.
-const PROFILE_TEXT_FIELDS = ["apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant"];
+const QUALITY_FIELDS = ["qualityRoles", "qualityBullets", "qualitySkillLines", "qualityMinWords", "qualityBanned", "qualityHeadline"];
+const PROFILE_TEXT_FIELDS = ["apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant", ...QUALITY_FIELDS];
 const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, "model", "resumeStyle", "region"];
 // Kept with the profile but not shown in the form: a Load sets them and a
 // Save sends them back unchanged.
@@ -778,6 +783,19 @@ function readForm() {
   for (const f of PROFILE_TEXT_FIELDS) out[f] = $(f).value;
   out.apiKey = out.apiKey.trim();
   return { ...carried, ...out };
+}
+
+// What the quality gate said about a resume: held with its reasons, written
+// twice to fix them, or — in a run you started — the rules it broke.
+function appendQualityNotes(parent, resume) {
+  if (!resume?.ok) return;
+  if (resume.hold?.length) {
+    parent.appendChild(tag("job-note warn", `Held for review: ${resume.hold.join("; ")}`));
+  } else if (resume.regenerated?.length) {
+    parent.appendChild(tag("job-note", `Written twice — the first answer broke: ${resume.regenerated.join("; ")}`));
+  } else {
+    for (const g of resume.gate || []) parent.appendChild(tag("job-note warn", `Quality: ${g}`));
+  }
 }
 
 function fillForm(profile) {

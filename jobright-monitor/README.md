@@ -486,6 +486,9 @@ The Automation tab and the Generate tab both show the **next start**.
   local midnight. Jobs are still collected and filtered; nothing is saved for
   them, so a later run writes them. The history says when and for whom the
   cap was reached, and counts the jobs it held back.
+- **Answers are checked.** Each answer is held to its profile's quality rules
+  (see *Quality rules*): a plan run writes a failing answer once more, then
+  saves it held for your review if it fails again.
 - **Tokens are counted.** OpenAI's `usage` from every answer is added to the
   run's history entry, to its (step, title) pair and to the day. The
   Automation tab shows today's resumes per applicant and the day's tokens.
@@ -754,6 +757,11 @@ into your prompt. It is reference only — displayed, never sent. A test asserts
 the system message reaching the endpoint is character-for-character your prompt,
 with no contract and no role list added.
 
+The one addition is to the **user** message, and only in a plan run: an answer
+that breaks the profile's quality rules is written once more with a
+`=== CORRECTIONS ===` section after the job description and master resume,
+listing what to fix (see *Quality rules*). The prompt is still sent unchanged.
+
 ### That code is parsed, never run
 
 MV3 forbids `eval` and `new Function` outright, and running text a model wrote
@@ -898,9 +906,17 @@ Then the job is POSTed as JSON to `http://localhost:4500/save-data`
   "coverletter": "<textarea>Dear hiring manager, …</textarea>",
   "company":     "Acme Corp",
   "job_title":   "Senior Frontend Engineer",
-  "user":        "United States"
+  "user":        "United States",
+  "profile":     "ana",
+  "unique":      true
 }
 ```
+
+A resume held by the quality gate also carries `"hold": true` and
+`"holdReasons": ["Deloitte: 4 bullets, expected 5", …]`. The collector files a
+held job as **pending**, whatever its tab's Automatic setting, and the
+dashboard's review queue shows the reasons. An ordinary save sends neither
+field, so it is the same request as before.
 
 **`user` is whatever Profile's Country name field holds** — plain text, sent
 as typed, so the collector knows which country tab this application belongs
@@ -975,6 +991,8 @@ to `0` — it is the only place the threshold appears.
 | `presets/eu-fullstack-prompt.txt`, `presets/eu-data-engineer-prompt.txt` | The prompts of the two EU templates |
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
 | `automation.js`  | Bid plans, their schedule and title routing: the rules, with no `chrome.*` calls — imported by `background.js` and by the tests |
+| `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
+| `pagecheck.js`   | Loaded first in every board's tab: tells a challenge page or a sign-in wall from results, without touching the page |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
@@ -1126,6 +1144,41 @@ written to storage. No prompt, no master resume, no job description: this is
 only a "does this key and model answer at all" check, not a rehearsal of a
 real generation. A bad key, a bad model id, or no response inside 20s comes
 back as `Failed: …` with OpenAI's own error message where there is one.
+
+### Quality rules
+
+Under the fixed summary, **Quality rules** say what a good answer must look
+like — every field optional, blank switching its rule off:
+
+- **Roles, one per line**, as `Title | Company | Location | Dates`, in the
+  resume's order: the answer must list exactly these, unchanged (case, spacing
+  and the kind of dash do not count).
+- **Bullets per role**, such as `7/5/5/5/2`.
+- **Skill lines**, and **Words per bullet, at least** (tags such as
+  `<strong>` are not words).
+- **Words never used**, such as `Led, Architected, Collaborated`, matched as
+  whole words in any case in bullets and skill lines — "architecture" is
+  fine.
+- **Headline**, the second item of CONTACT.
+
+Every answer is also checked for placeholders left in it (`{{…}}`, `[X%]`,
+`[Company]`) and, when the profile has a fixed summary, for that summary in
+the built document. **Save** refuses rules it cannot read and says why.
+
+The EU templates ship the rules their prompts ask for: the five fixed roles,
+7/5/5/5/2 bullets, six skill lines, at least 25 words per bullet, no "Led",
+"Architected" or "Collaborated" in any tense, and the headline — "Senior
+Software Engineer" or "Senior Data Engineer".
+
+What happens to an answer that breaks a rule depends on who is watching:
+
+- **A plan run** writes it once more, the broken rules listed after the job
+  description and master resume. If the second answer passes it is saved as
+  usual and the history counts one regeneration; if it breaks a rule again it
+  is saved **held** with the reasons, and stays pending on the dashboard until
+  you approve it.
+- **A run you started** (Start, or Manual) saves it as usual; its row lists
+  each broken rule as a warning.
 
 ## Your API key
 

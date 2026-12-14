@@ -899,3 +899,12 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 }
 
 .controls[hidden] { display: none; }
+
+/* Quality rules: three short numbers side by side with their labels. */
+.quality-grid {
+  display: grid;
+  grid-template-columns: 1fr 8rem;
+  gap: 4px 8px;
+  align-items: center;
+}
+.quality-grid .field-label { margin: 0; }

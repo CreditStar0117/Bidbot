@@ -10,6 +10,7 @@ import "./workplace.js";
 // Bid plans, their schedule and title routing: the rules, kept free of
 // chrome.* so the tests run the same file. See "Bid plans" below.
 import * as Auto from "./automation.js";
+import * as Quality from "./quality.js";
 
 const ORIGINS = ["https://jobright.ai", "https://www.jobright.ai"];
 const TARGET = `${ORIGINS[0]}/jobs/recommend`;
@@ -493,6 +494,17 @@ const PROFILE_DEFAULTS = {
   // this is how the default EU routing finds the profiles made from them.
   template: "",
 
+  // Quality rules for the answers, as the panel shows them: roles one per
+  // line as "Title | Company | Location | Dates", bullets per role as
+  // "7/5/5/5/2", the skill lines, the fewest words per bullet, words never to
+  // use, the headline. Blank switches a rule off. See quality.js.
+  qualityRoles: "",
+  qualityBullets: "",
+  qualitySkillLines: "",
+  qualityMinWords: "",
+  qualityBanned: "",
+  qualityHeadline: "",
+
   prompt: [
     "You are an expert resume writer. Given the job description and the master",
     "resume below, write a tailored resume and a cover letter for the job.",
@@ -531,6 +543,11 @@ async function getProfile() {
 async function setProfile(patch) {
   const profile = { ...(await getProfile()), ...patch };
   profile.region = profile.region === "EU" ? "EU" : "US";
+  // Rules that cannot be read are refused at Save, not found out on a job.
+  if (Quality.QUALITY_FIELDS.some((f) => patch?.[f] !== undefined)) {
+    const { errors } = Quality.parseRules(profile);
+    if (errors.length) throw new Error(`quality rules: ${errors.join("; ")}`);
+  }
   await chrome.storage.local.set({ profile });
   return profile;
 }
@@ -561,9 +578,20 @@ const EU_TEMPLATE_BASE = {
   fixedSummary: { file: "presets/eu-fixed-summary.txt" }
 };
 
+// Each ships the quality rules its prompt asks for; only the headline differs.
 const PROFILE_TEMPLATES = {
-  "EU · Full stack": { ...EU_TEMPLATE_BASE, prompt: { file: "presets/eu-fullstack-prompt.txt" } },
-  "EU · Data engineer": { ...EU_TEMPLATE_BASE, prompt: { file: "presets/eu-data-engineer-prompt.txt" } }
+  "EU · Full stack": {
+    ...EU_TEMPLATE_BASE,
+    ...Quality.EU_QUALITY,
+    qualityHeadline: "Senior Software Engineer",
+    prompt: { file: "presets/eu-fullstack-prompt.txt" }
+  },
+  "EU · Data engineer": {
+    ...EU_TEMPLATE_BASE,
+    ...Quality.EU_QUALITY,
+    qualityHeadline: "Senior Data Engineer",
+    prompt: { file: "presets/eu-data-engineer-prompt.txt" }
+  }
 };
 
 const presetCache = new Map();
@@ -1435,6 +1463,34 @@ async function withRetries(job, signal, what, attempt) {
 // its own error page (no connection, DNS) where the page should be.
 const tabDidNotLoad = (message) => /timed out loading|showing error page|ERR_[A-Z_]+/i.test(message);
 
+// Writes a job's resume. In a plan run, an answer that fails its profile's
+// quality rules is written once more, the failures listed after the job
+// description and master resume; failing again, it is saved held for review,
+// the failures its reasons. A run started from the panel only shows them.
+async function writeResume(job, detail, signal, profile) {
+  const generate = (corrections) =>
+    withRetries(job, signal, corrections ? "writing the resume again" : "writing the resume", () =>
+      generateResume(profile, detail, signal, { corrections })
+    );
+
+  const first = await generate(null);
+  await countTokens(first.usage, job);
+  if (!first.ok || !first.gate?.length || !planOn(await getPlanRun())) return first;
+
+  await note(job, "regenerated");
+  queueStatus({ current: `${job.title} — writing resume again: ${first.gate.length} rule(s) broken` });
+  const second = await generate(first.gate);
+  await countTokens(second.usage, job);
+  if (second.stopped) return second;
+  if (second.ok) {
+    return second.gate?.length
+      ? { ...second, regenerated: first.gate, hold: second.gate }
+      : { ...second, regenerated: first.gate };
+  }
+  // No second answer came: the first is kept, held.
+  return { ...first, regenerated: first.gate, hold: [...first.gate, `writing it again failed: ${second.error}`] };
+}
+
 async function drain() {
   if (draining) return;
   draining = true;
@@ -1503,8 +1559,7 @@ async function drain() {
         } else if (cap.reached) {
           detail.resume = cappedResume(cap, "not written; a later run picks this job up");
         } else {
-          detail.resume = await withRetries(job, signal, "writing the resume", () => generateResume(profile, detail, signal));
-          await countTokens(detail.resume.usage, job);
+          detail.resume = await writeResume(job, detail, signal, profile);
           if (detail.resume.ok) await countResume(profile);
         }
         if (detail.resume.ok) {
@@ -1544,7 +1599,8 @@ async function drain() {
       }
 
       // The run's history: saved, or why not.
-      if (detail.save?.ok) await note(job, "saved");
+      if (detail.save?.ok && detail.resume?.hold) await note(job, "held", detail.resume.hold.join("; "));
+      else if (detail.save?.ok) await note(job, "saved");
       else if (!detail.ok) await note(job, "failed", detail.error || "the posting could not be read");
       else if (detail.resume?.capped) await noteCapped(job, detail.resume);
       else if (detail.resume && !detail.resume.ok && !detail.resume.skipped) await note(job, "failed", detail.resume.error);
@@ -2443,7 +2499,10 @@ function unfilledPlaceholders(profile) {
     .filter((u) => u.tokens.length);
 }
 
-async function generateResume(profile, detail, signal) {
+// `corrections`, when given, are the quality failures of an earlier answer
+// for this job: listed after the job description and master resume, so the
+// prompt goes out unchanged.
+async function generateResume(profile, detail, signal, { corrections = null } = {}) {
   if (!profile.apiKey) {
     return { ok: false, skipped: true, error: "no API key set — open ChatGPT setting on the Generate tab" };
   }
@@ -2481,9 +2540,10 @@ async function generateResume(profile, detail, signal) {
   // model cannot mistake the candidate's resume for part of the job posting.
   // With no master resume set, the job description goes out on its own.
   const masterResume = (profile.masterResume || "").trim();
-  const userContent = masterResume
+  const inputs = masterResume
     ? `=== JOB DESCRIPTION ===\n${description}\n\n=== MASTER RESUME ===\n${masterResume}`
     : description;
+  const userContent = corrections?.length ? `${inputs}\n\n${Quality.correctionsText(corrections)}` : inputs;
   if (!masterResume) {
     console.warn("[jobright] no master resume set in ChatGPT setting — sending the job description only");
   }
@@ -2583,6 +2643,14 @@ async function generateResume(profile, detail, signal) {
     const { html, warnings } = buildResumeHtml(template, parsed);
     if (!parsed.coverletter) warnings.push("no coverletter in the answer");
 
+    // The quality gate: the profile's rules, placeholders, the fixed summary.
+    // What is done about a failure is the caller's to decide.
+    const gate = Quality.checkAnswer(parsed, Quality.parseRules(profile).rules, {
+      fixedSummary,
+      summaryPlaced: !fixedSummary || html.includes(richText(fixedSummary)),
+      coverletter: parsed.coverletter
+    });
+
     return {
       ok: true,
       html,
@@ -2591,7 +2659,8 @@ async function generateResume(profile, detail, signal) {
       raw: text,
       warnings,
       model: data?.model || profile.model,
-      usage
+      usage,
+      gate
     };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
@@ -2707,7 +2776,11 @@ async function saveJob(job, detail, signal, profile) {
     profile: profile?.applicant || "",
     // The check was made before the generation, and that can be minutes ago:
     // the collector makes it again, in the same step as the save.
-    unique: true
+    unique: true,
+    // Failed the quality gate twice: filed pending, whatever the tab's
+    // Automatic setting, with the reasons shown on the dashboard. Sent only
+    // when set, so an ordinary save is the same request as before.
+    ...(detail.resume?.hold?.length ? { hold: true, holdReasons: detail.resume.hold } : {})
   };
 
   try {
@@ -3412,7 +3485,7 @@ async function flushRecord() {
   await chrome.storage.session.set({ runRecord: recordCache ?? null });
 }
 
-const PAIR_COUNTS = ["cards", "accepted", "duplicates", "notRemote", "generated", "saved", "held", "failed", "retries", "capped"];
+const PAIR_COUNTS = ["cards", "accepted", "duplicates", "notRemote", "generated", "regenerated", "saved", "held", "failed", "retries", "capped"];
 const MAX_REASONS = 50;
 
 async function openRecord({ kind, planId = null, planName = null, slot = null, manual = false, pairs }) {

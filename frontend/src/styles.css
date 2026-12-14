@@ -240,6 +240,8 @@ code, .mono { font-family: var(--mono); font-size: 0.95em; }
 .queue-title { font-weight: 600; }
 .queue-company { color: var(--text-2); font-size: 13px; }
 .queue-url { font-size: 12px; font-family: var(--mono); word-break: break-all; }
+.queue-held { margin-top: 6px; }
+.queue-reasons { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-2); }
 .queue-actions { display: flex; gap: 8px; flex: none; }
 
 .note { margin: 4px 0 10px; font-size: 12.5px; }

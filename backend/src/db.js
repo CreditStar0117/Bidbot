@@ -186,6 +186,10 @@ export class Store {
     // What the duplicate check compares. Refreshed on every start rather than
     // once, so a change to `companyKey` reaches the rows already here.
     this.addColumn('company_key', 'TEXT');
+
+    // Why BidBot held a submission for review, as a JSON array of reasons --
+    // an answer that failed its quality rules twice. Null for everything else.
+    this.addColumn('hold_reasons', 'TEXT');
     this.fillCompanyKeys();
     this.db.exec('CREATE INDEX IF NOT EXISTS records_company_key ON records (company_key)');
 
@@ -322,12 +326,13 @@ export class Store {
     sent = false,
     userId = null,
     profile = null,
+    holdReasons = null,
   }) {
     const at = createdAt || new Date().toISOString();
     const result = this.db
       .prepare(
-        `INSERT INTO records (company, company_key, job_title, job_url, status, sent_status, sent_at, mode, created_at, user_id, profile)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO records (company, company_key, job_title, job_url, status, sent_status, sent_at, mode, created_at, user_id, profile, hold_reasons)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         company,
@@ -341,6 +346,7 @@ export class Store {
         at,
         userId,
         profile || null,
+        holdReasons && holdReasons.length ? JSON.stringify(holdReasons) : null,
       );
     return Number(result.lastInsertRowid);
   }

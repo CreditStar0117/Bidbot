@@ -33,10 +33,10 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 
 ## 5. Quality gate (phase 2)
 
-- [ ] 5.1 Quality rules on profiles; EU templates ship rules for their prompts. Verify: loading "EU · Full stack" fills the rules (5 roles, 7/5/5/5/2, six skill lines, ≥25 words, banned verbs).
-- [ ] 5.2 Gate check on parsed answers (roles/titles/dates, bullet counts, skill lines, words per bullet, banned words, headline, placeholders, fixed summary). Verify with canned answers in the harness: each rule fails its own case and passes a clean answer.
-- [ ] 5.3 Unattended flow: regenerate once with the failures appended after the job description and master resume (prompt unchanged), then save with `hold: true` and reasons. Attended runs show warnings only. Verify: fail-then-pass saves unheld with one regeneration counted; fail-twice posts `hold` with reasons; a manual run warns and saves.
-- [ ] 5.4 Backend: `/save-data` accepts `hold` and `holdReasons`; a held record is `pending` whatever the tab's Automatic setting; dashboard shows the reasons on pending rows. Verify with a request against a test database: held + Automatic → pending with reasons; no `hold` → unchanged behaviour.
+- [x] 5.1 Quality rules on profiles; EU templates ship rules for their prompts. Verify: loading "EU · Full stack" fills the rules (5 roles, 7/5/5/5/2, six skill lines, ≥25 words, banned verbs).
+- [x] 5.2 Gate check on parsed answers (roles/titles/dates, bullet counts, skill lines, words per bullet, banned words, headline, placeholders, fixed summary). Verify with canned answers in the harness: each rule fails its own case and passes a clean answer.
+- [x] 5.3 Unattended flow: regenerate once with the failures appended after the job description and master resume (prompt unchanged), then save with `hold: true` and reasons. Attended runs show warnings only. Verify: fail-then-pass saves unheld with one regeneration counted; fail-twice posts `hold` with reasons; a manual run warns and saves.
+- [x] 5.4 Backend: `/save-data` accepts `hold` and `holdReasons`; a held record is `pending` whatever the tab's Automatic setting; dashboard shows the reasons on pending rows. Verify with a request against a test database: held + Automatic → pending with reasons; no `hold` → unchanged behaviour.
 
 ## 6. History and notifications (phase 2)
 

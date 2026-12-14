@@ -227,6 +227,28 @@
                   placeholder="Optional. Used word for word as the resume's summary."></textarea>
         <p class="hint">When set, every resume carries exactly this summary, whatever ChatGPT writes.
           Leave it blank to let ChatGPT write one for each job.</p>
+
+        <h3 class="form-section">Quality rules</h3>
+        <p class="hint">What a good answer must look like. In a plan run, an answer that breaks a rule is
+          written once more with the broken rules listed; breaking one again, it is saved held for your
+          review. In a run you start, broken rules show on the job. Leave a field blank to switch its
+          rule off.</p>
+        <label class="field-label" for="qualityRoles">Roles, one per line</label>
+        <textarea id="qualityRoles" rows="5"
+                  placeholder="Senior Software Engineer | Acme | Bucharest, Romania | Mar 2020 - Present"></textarea>
+        <p class="hint">Title | Company | Location | Dates, in the resume's order — checked unchanged.</p>
+        <div class="quality-grid">
+          <label class="field-label" for="qualityBullets">Bullets per role</label>
+          <input id="qualityBullets" type="text" placeholder="7/5/5/5/2" spellcheck="false">
+          <label class="field-label" for="qualitySkillLines">Skill lines</label>
+          <input id="qualitySkillLines" type="text" inputmode="numeric" placeholder="6">
+          <label class="field-label" for="qualityMinWords">Words per bullet, at least</label>
+          <input id="qualityMinWords" type="text" inputmode="numeric" placeholder="25">
+        </div>
+        <label class="field-label" for="qualityBanned">Words never used</label>
+        <input id="qualityBanned" type="text" placeholder="Led, Architected, Collaborated">
+        <label class="field-label" for="qualityHeadline">Headline</label>
+        <input id="qualityHeadline" type="text" placeholder="Senior Software Engineer">
       </section>
 
       <section id="subpane-resumeStyle" class="subpane" role="tabpanel" aria-labelledby="subtab-resumeStyle" hidden>
