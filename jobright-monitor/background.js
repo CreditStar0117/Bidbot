@@ -2,6 +2,18 @@
 // and persists everything the panel streams so the panel can be reopened
 // without losing the list.
 
+// Remote only. Defines globalThis.BidbotWorkplace; the same file is injected
+// first into every board's tab, so the scripts there collect what the rules
+// here read. See the "Remote only" section below.
+import "./workplace.js";
+
+// Bid plans, their schedule and title routing: the rules, kept free of
+// chrome.* so the tests run the same file. See "Bid plans" below.
+import * as Auto from "./automation.js";
+import * as Quality from "./quality.js";
+import * as Applicant from "./applicant.js";
+import * as Applying from "./applying.js";
+
 const ORIGINS = ["https://jobright.ai", "https://www.jobright.ai"];
 const TARGET = `${ORIGINS[0]}/jobs/recommend`;
 const RECOMMEND_PATTERNS = ORIGINS.map((o) => `${o}/jobs/recommend*`);
@@ -11,10 +23,16 @@ const RECOMMEND_PATTERNS = ORIGINS.map((o) => `${o}/jobs/recommend*`);
 // reads it — both scripts answer the same messages, so everything after the
 // feed tab is shared.
 //
-// Dice and Glassdoor both search by a keyword typed in the panel (Jobright's
+// Every board but Jobright searches by a keyword typed in the panel (Jobright's
 // recommend page has no search term at all — it is personalized, not typed).
 // A blank search falls back to the same "data engineer" the URL used to be
 // hardcoded to.
+//
+// Only remote jobs are fetched. Every board that can filter its own search to
+// remote is asked to here (or, for the boards read through an API, in its
+// content script); BestJobs, DevJob and Jobright cannot be, and every board's
+// results are checked again against what the card and the posting say — see
+// "Remote only" below.
 const DEFAULT_SEARCH_TITLE = "data engineer";
 
 function diceSearchUrl(title) {
@@ -48,21 +66,222 @@ function glassdoorSearchUrl(title) {
   );
 }
 
-// Only Dice and Glassdoor take a typed search title; Jobright's url is fixed.
+// Himalayas lists remote jobs only. The page opened is its US list for the
+// title; content-himalayas.js reads the jobs from the search API (the typed
+// title goes along with START_STREAM), so the page only has to be on the site.
+function himalayasSearchUrl(title) {
+  const raw = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "data-engineer";
+  return `https://himalayas.app/jobs/countries/united-states/${slug}`;
+}
+
+// Built In's remote search, narrowed to jobs open in the United States. Its
+// "Fully Remote" filter also lists jobs that offer remote beside hybrid or
+// office work ("Remote or Hybrid", "In-Office or Remote"); the worker drops
+// those by the label on the card.
+function builtinSearchUrl(title) {
+  const search = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+  const params = new URLSearchParams({ search, country: "USA", allLocations: "true" });
+  return `https://builtin.com/jobs/remote?${params.toString()}`;
+}
+
+// Jobgether lists remote jobs only; this narrows them to ones open from the
+// United States, with the same parameter its own pager links carry.
+function jobgetherSearchUrl(title) {
+  const keyword = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+  const params = new URLSearchParams({ keyword, location: "united-states" });
+  return `https://jobgether.com/search-offers?${params.toString()}`;
+}
+
+// Greenhouse has no public search page to open. MyGreenhouse, its site for
+// job seekers, is just somewhere for content-greenhouse.js to run (signed out
+// it is a sign-in page, and that is fine); the script reads the companies'
+// boards through the API, with the typed title from START_STREAM. Not a
+// job-boards.greenhouse.io board: those can redirect to the company's own
+// site — Greenhouse's own goes to greenhouse.com — where no script runs.
+const GREENHOUSE_HOME = "https://my.greenhouse.io/jobs";
+
+// ---------------------------------------------------------------------------
+// EU boards
+//
+// Each is read by content-eu-kit.js, which every EU board shares, plus a small
+// adapter file of its own — so `script` is a list of files for them. A blank
+// title falls back to the same default as the US boards.
+// ---------------------------------------------------------------------------
+
+const searchTitleOf = (title) => String(title || "").trim() || DEFAULT_SEARCH_TITLE;
+
+// "Full-Stack Developer (Node.js)" -> "full-stack-developer-node-js": the form
+// eJobs and Hipo put a keyword into their search paths.
+const searchSlug = (title) =>
+  searchTitleOf(title)
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "data-engineer";
+
+// BestJobs' Romania list for the keyword. content-bestjobs.js reads the jobs
+// from the API behind that list. BestJobs has no remote filter to ask for:
+// each job carries its work mode, and the hybrid and on-site ones are dropped
+// in the worker.
+function bestjobsSearchUrl(title) {
+  return `https://www.bestjobs.eu/en/jobs-in-romania?${new URLSearchParams({ keyword: searchTitleOf(title) })}`;
+}
+
+// DevJob has no search page to open: content-devjob.js reads every live job
+// from its public feed and keeps the ones whose title matches. Each carries
+// its workplace (remote, hybrid or office), which the worker filters on.
+const DEVJOB_HOME = "https://devjob.ro/";
+
+// eJobs' remote list: "remote" stands where a city would in the path, the
+// same page its "Remote (de acasă)" filter opens.
+function ejobsSearchUrl(title) {
+  return `https://www.ejobs.ro/locuri-de-munca/remote/${searchSlug(title)}`;
+}
+
+// Hipo's search with its "Remote" work filter: the page its filter form
+// redirects to.
+function hipoSearchUrl(title) {
+  return `https://www.hipo.ro/locuri-de-munca/cautajobfiltre/Toate-Domeniile/Toate-Orasele/Remote/${searchSlug(title)}`;
+}
+
+// RemJobs' search is its home page; region=europe and workplace=remote are the
+// same filters its own panel sets.
+function remjobsSearchUrl(title) {
+  return `https://www.remjobs.works/?${new URLSearchParams({ q: searchTitleOf(title), region: "europe", workplace: "remote" })}`;
+}
+
+// remote=remote is FirstEngineer's "On-site, hybrid or remote" filter.
+function firstengineerSearchUrl(title) {
+  return `https://firstengineer.work/jobs?${new URLSearchParams({ q: searchTitleOf(title), remote: "remote" })}`;
+}
+
+const EU_KIT = "content-eu-kit.js";
+
+// Loaded into every board's tab before the board's own script(s): the
+// work-type vocabulary the scripts read cards and postings with.
+const WORKPLACE_SCRIPT = "workplace.js";
+// Says whether a tab shows a bot check or a sign-in wall instead of the page;
+// injected beside workplace.js into every board's tab.
+const PAGECHECK_SCRIPT = "pagecheck.js";
+// Finds where a posting applies (on the board, a link out, or an email);
+// injected beside the other two.
+const APPLYLINK_SCRIPT = "applylink.js";
+
+// Only the searchable boards with a search page take the title in the url;
+// Jobright's, Greenhouse's and DevJob's are fixed.
 function sourceUrl(sourceKey, searchTitle) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle);
+  if (sourceKey === "himalayas") return himalayasSearchUrl(searchTitle);
+  if (sourceKey === "builtin") return builtinSearchUrl(searchTitle);
+  if (sourceKey === "jobgether") return jobgetherSearchUrl(searchTitle);
+  if (sourceKey === "bestjobs") return bestjobsSearchUrl(searchTitle);
+  if (sourceKey === "ejobs") return ejobsSearchUrl(searchTitle);
+  if (sourceKey === "hipo") return hipoSearchUrl(searchTitle);
+  if (sourceKey === "remjobs") return remjobsSearchUrl(searchTitle);
+  if (sourceKey === "firstengineer") return firstengineerSearchUrl(searchTitle);
   return null;
 }
 
+// `region` is which applications a board is for: a profile only runs on the
+// boards of its own region (see START), so a US resume never goes to an EU job.
+// As adjectives: "a US board", "European jobs".
+const REGION_NAMES = { US: "US", EU: "European" };
+
 const SOURCES = {
-  jobright: { name: "Jobright", url: TARGET, patterns: RECOMMEND_PATTERNS, script: "content.js" },
-  dice: { name: "Dice", url: diceSearchUrl(), patterns: ["https://www.dice.com/jobs*"], script: "content-dice.js" },
+  jobright: { name: "Jobright", region: "US", url: TARGET, patterns: RECOMMEND_PATTERNS, script: "content.js" },
+  dice: {
+    name: "Dice",
+    region: "US",
+    url: diceSearchUrl(),
+    patterns: ["https://www.dice.com/jobs*"],
+    script: "content-dice.js"
+  },
   glassdoor: {
     name: "Glassdoor",
+    region: "US",
     url: glassdoorSearchUrl(),
     patterns: ["https://www.glassdoor.com/Job/*"],
     script: "content-glassdoor.js"
+  },
+  himalayas: {
+    name: "Himalayas",
+    region: "US",
+    url: himalayasSearchUrl(),
+    // The list pages only — job pages (/companies/…) are not feed tabs.
+    patterns: ["https://himalayas.app/jobs*"],
+    script: "content-himalayas.js"
+  },
+  builtin: {
+    name: "Built In",
+    region: "US",
+    url: builtinSearchUrl(),
+    // The search pages only — job pages are /job/…, not /jobs.
+    patterns: ["https://builtin.com/jobs*"],
+    script: "content-builtin.js"
+  },
+  jobgether: {
+    name: "Jobgether",
+    region: "US",
+    url: jobgetherSearchUrl(),
+    // The search pages only — offer pages are /offer/….
+    patterns: ["https://jobgether.com/search-offers*"],
+    script: "content-jobgether.js"
+  },
+  greenhouse: {
+    name: "Greenhouse",
+    region: "US",
+    url: GREENHOUSE_HOME,
+    // Signed out, /jobs lands on /users/sign_in; any MyGreenhouse tab will do.
+    patterns: ["https://my.greenhouse.io/*"],
+    script: "content-greenhouse.js"
+  },
+
+  // Europe. Every pattern is the board's list pages only — never its posting
+  // pages, which are opened and closed by the visit queue.
+  bestjobs: {
+    name: "BestJobs",
+    region: "EU",
+    url: bestjobsSearchUrl(),
+    patterns: ["https://www.bestjobs.eu/en/jobs*"], // postings are /en/job/<slug>
+    script: [EU_KIT, "content-bestjobs.js"]
+  },
+  devjob: {
+    name: "DevJob.ro",
+    region: "EU",
+    url: DEVJOB_HOME,
+    patterns: ["https://devjob.ro/", "https://devjob.ro/?*"], // postings are /jobs/<slug>
+    script: [EU_KIT, "content-devjob.js"]
+  },
+  ejobs: {
+    name: "eJobs",
+    region: "EU",
+    url: ejobsSearchUrl(),
+    patterns: ["https://www.ejobs.ro/locuri-de-munca*"], // postings are /user/locuri-de-munca/…
+    script: [EU_KIT, "content-ejobs.js"]
+  },
+  hipo: {
+    name: "Hipo",
+    region: "EU",
+    url: hipoSearchUrl(),
+    patterns: ["https://www.hipo.ro/locuri-de-munca/cautajob*"], // postings are …/locuri_de_munca/<id>/…
+    script: [EU_KIT, "content-hipo.js"]
+  },
+  remjobs: {
+    name: "RemJobs",
+    region: "EU",
+    url: remjobsSearchUrl(),
+    patterns: ["https://www.remjobs.works/", "https://www.remjobs.works/?*"], // postings are /job/…
+    script: [EU_KIT, "content-remjobs.js"]
+  },
+  firstengineer: {
+    name: "FirstEngineer",
+    region: "EU",
+    url: firstengineerSearchUrl(),
+    patterns: ["https://firstengineer.work/jobs*"], // postings are /job/<slug>
+    script: [EU_KIT, "content-firstengineer.js"]
   }
 };
 
@@ -262,9 +481,41 @@ const PROFILE_DEFAULTS = {
   // cosmetic and takes effect on the next job generated.
   resumeStyle: DEFAULT_RESUME_STYLE,
 
+  // Which boards this profile bids on — "US" or "EU". Start refuses a board
+  // of the other region. A profile stored before regions existed reads as US,
+  // which is what every board it could have been used on was.
+  region: "US",
+
   // The candidate's full resume, sent with every job so the tailored one is
   // built from real experience rather than from the job description alone.
   masterResume: "",
+
+  // A summary used word for word in place of the one the model writes. Blank
+  // lets the model write it, as before.
+  fixedSummary: "",
+
+  // The shipped template this profile was loaded from, if any — set by Load
+  // and kept by Save. Templates cannot be saved under their own names, so
+  // this is how the default EU routing finds the profiles made from them.
+  template: "",
+
+  // Quality rules for the answers, as the panel shows them: roles one per
+  // line as "Title | Company | Location | Dates", bullets per role as
+  // "7/5/5/5/2", the skill lines, the fewest words per bullet, words never to
+  // use, the headline. Blank switches a rule off. See quality.js.
+  qualityRoles: "",
+  qualityBullets: "",
+  qualitySkillLines: "",
+  qualityMinWords: "",
+  qualityBanned: "",
+  qualityHeadline: "",
+
+  // What this profile applies with: the applicant's details, the answers the
+  // person has given, and the application preferences (consents, attestation,
+  // generated answers, per-site modes). Kept here, sent only to the form being
+  // filled and to the local backend inside a receipt — never to OpenAI. See
+  // applicant.js.
+  ...Applicant.APPLY_DEFAULTS,
 
   prompt: [
     "You are an expert resume writer. Given the job description and the master",
@@ -298,13 +549,151 @@ const PROFILE_DEFAULTS = {
 
 async function getProfile() {
   const { profile } = await chrome.storage.local.get("profile");
-  return { ...PROFILE_DEFAULTS, ...(profile || {}) };
+  return withDefaults(profile);
+}
+
+// The defaults under what is stored.
+function withDefaults(profile) {
+  const out = { ...PROFILE_DEFAULTS, ...(profile || {}) };
+  // Site modes were once kept per profile; they are the application queue's
+  // now, one per site for every profile.
+  delete out.siteModes;
+  return out;
 }
 
 async function setProfile(patch) {
   const profile = { ...(await getProfile()), ...patch };
+  profile.region = profile.region === "EU" ? "EU" : "US";
+  // Rules that cannot be read are refused at Save, not found out on a job.
+  if (Quality.QUALITY_FIELDS.some((f) => patch?.[f] !== undefined)) {
+    const { errors } = Quality.parseRules(profile);
+    if (errors.length) throw new Error(`quality rules: ${errors.join("; ")}`);
+  }
+  if (Applicant.APPLY_FIELDS.some((f) => patch?.[f] !== undefined)) {
+    const errors = Applicant.validate(profile);
+    if (errors.length) throw new Error(`applicant details: ${errors.join("; ")}`);
+  }
   await chrome.storage.local.set({ profile });
   return profile;
+}
+
+// ---------------------------------------------------------------------------
+// Saved profiles and templates
+//
+// The whole Settings setup can be kept under a name and loaded back, so moving
+// between US and EU bidding is a Load and a Save instead of pasting a prompt
+// and a master resume again. The active profile stays where it always was
+// (`profile`); named ones sit beside it in `savedProfiles`.
+//
+// The API key is never copied into a named profile: it is one key for every
+// profile, and a copy per profile would be one more place to leak it from.
+//
+// Templates are named profiles that ship with the extension. Their long texts
+// are files under presets/, read the way the resume templates are.
+// ---------------------------------------------------------------------------
+
+const SAVED_FIELDS = Object.keys(PROFILE_DEFAULTS).filter((f) => f !== "apiKey");
+const MAX_PROFILE_NAME = 60;
+
+const EU_TEMPLATE_BASE = {
+  region: "EU",
+  countryName: "Romania",
+  resumeStyle: "EU-1",
+  masterResume: { file: "presets/eu-master-resume.txt" },
+  fixedSummary: { file: "presets/eu-fixed-summary.txt" }
+};
+
+// Each ships the quality rules its prompt asks for; only the headline differs.
+const PROFILE_TEMPLATES = {
+  "EU · Full stack": {
+    ...EU_TEMPLATE_BASE,
+    ...Quality.EU_QUALITY,
+    qualityHeadline: "Senior Software Engineer",
+    prompt: { file: "presets/eu-fullstack-prompt.txt" }
+  },
+  "EU · Data engineer": {
+    ...EU_TEMPLATE_BASE,
+    ...Quality.EU_QUALITY,
+    qualityHeadline: "Senior Data Engineer",
+    prompt: { file: "presets/eu-data-engineer-prompt.txt" }
+  }
+};
+
+const presetCache = new Map();
+
+async function readPreset(file) {
+  if (presetCache.has(file)) return presetCache.get(file);
+  let res;
+  try {
+    res = await fetch(chrome.runtime.getURL(file));
+  } catch {
+    res = null;
+  }
+  if (!res?.ok) throw new Error(`could not read ${file} — check it exists, then reload the extension`);
+  // Trailing newlines are an editor's, not the text's.
+  const text = (await res.text()).replace(/\s+$/, "");
+  presetCache.set(file, text);
+  return text;
+}
+
+async function templateFields(name) {
+  const spec = PROFILE_TEMPLATES[name];
+  const fields = { template: name };
+  for (const [key, value] of Object.entries(spec)) {
+    fields[key] = value && typeof value === "object" ? await readPreset(value.file) : value;
+  }
+  return fields;
+}
+
+async function getSavedProfiles() {
+  const { savedProfiles = {} } = await chrome.storage.local.get("savedProfiles");
+  return savedProfiles;
+}
+
+const profileLists = (saved) => ({
+  saved: Object.keys(saved).sort((a, b) => a.localeCompare(b)),
+  templates: Object.keys(PROFILE_TEMPLATES)
+});
+
+const pickSaved = (profile) =>
+  Object.fromEntries(SAVED_FIELDS.filter((f) => profile?.[f] !== undefined).map((f) => [f, profile[f]]));
+
+// A named profile's fields — never the key. A template has every field it
+// sets and nothing else; the panel keeps what is typed for the rest.
+async function loadNamedProfile(name, template) {
+  if (template) {
+    if (!Object.hasOwn(PROFILE_TEMPLATES, name)) throw new Error(`no template called "${name}"`);
+    return templateFields(name);
+  }
+  const saved = await getSavedProfiles();
+  if (!Object.hasOwn(saved, name)) throw new Error(`no saved profile called "${name}"`);
+  return pickSaved(saved[name]);
+}
+
+// Stores the form under `name` and makes it the active profile, the way "Save
+// as" does anywhere: afterwards what is on screen is saved, under that name.
+async function saveProfileAs(name, form) {
+  name = String(name || "").trim().slice(0, MAX_PROFILE_NAME);
+  if (!name) throw new Error("the profile needs a name");
+  if (Object.hasOwn(PROFILE_TEMPLATES, name)) throw new Error(`"${name}" is a template's name — pick another`);
+
+  const saved = await getSavedProfiles();
+  const replaced = Object.hasOwn(saved, name);
+  // The typed key is saved to the active profile, as plain Save would, but
+  // pickSaved keeps it out of the named copy.
+  const key = form?.apiKey === undefined ? {} : { apiKey: String(form.apiKey).trim() };
+  const profile = await setProfile({ ...pickSaved(form), ...key });
+  saved[name] = pickSaved(profile);
+  await chrome.storage.local.set({ savedProfiles: saved });
+  return { name, replaced, profile, profiles: profileLists(saved) };
+}
+
+async function deleteSavedProfile(name) {
+  if (Object.hasOwn(PROFILE_TEMPLATES, name)) throw new Error("a template cannot be deleted");
+  const saved = await getSavedProfiles();
+  delete saved[name];
+  await chrome.storage.local.set({ savedProfiles: saved });
+  return { profiles: profileLists(saved) };
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +785,7 @@ async function openFeedTab(source = SOURCES.jobright) {
   const existing = tabs.find((t) => typeof t.id === "number");
 
   if (existing) {
-    // A Dice or Glassdoor tab on some other search is sent to the configured one.
+    // A searchable board's tab on some other search is sent to the configured one.
     const onTarget = source === SOURCES.jobright || existing.url === source.url;
     await chrome.tabs.update(existing.id, onTarget ? { active: true } : { active: true, url: source.url });
     await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
@@ -448,11 +837,13 @@ async function ensureContentScript(tabId, { attempts = 5, gapMs = 300, signal, s
   for (let i = 0; i < attempts; i++) {
     if (signal?.aborted) throw new Error(STOPPED);
     try {
-      // Both content scripts no-op on re-injection, so injecting a tab that
-      // already has one costs nothing and cannot double up the stream.
+      // Every content script no-ops on re-injection, so injecting a tab that
+      // already has one costs nothing and cannot double up the stream. An EU
+      // board's script is two files, the shared kit first; every board's is
+      // preceded by the work-type reader they all share.
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: false },
-        files: [script]
+        files: [WORKPLACE_SCRIPT, PAGECHECK_SCRIPT, APPLYLINK_SCRIPT, ...[].concat(script)]
       });
     } catch (err) {
       lastError = err; // navigated mid-inject, or not an injectable page
@@ -513,6 +904,8 @@ const DETAIL_LOAD_TIMEOUT = 25000;
 const API_BASE = "http://localhost:4500";
 const CHECK_ENDPOINT = `${API_BASE}/get-item`;
 const SAVE_ENDPOINT = `${API_BASE}/save-data`;
+// Run history entries, for the dashboard's Runs view.
+const RUNS_ENDPOINT = `${API_BASE}/api/runs`;
 const SAVE_TIMEOUT_MS = 10000;
 
 const queue = [];
@@ -522,7 +915,8 @@ let visitEnabled = true;
 let saveEnabled = true;
 let visitedCount = 0;
 let savedCount = 0;
-let skippedCount = 0; // company already applied to, so never fetched
+let skippedCount = 0; // company already applied to or taken this run, so never fetched
+let notRemoteCount = 0; // hybrid or on-site, by its card or its posting — see "Remote only"
 let generatedCount = 0;
 let feedTabId = null; // the recommendations tab, used as the detail tabs' opener
 
@@ -638,7 +1032,11 @@ async function markRunDone() {
 // an alarm firing for no one.
 async function resumeRun() {
   const { run } = await chrome.storage.session.get("run");
-  if (!run?.active) {
+  // A plan between two of its steps owes no job, and still has to be woken to
+  // start the next one.
+  const plan = await getPlanRun();
+  const planOn = plan?.status === "running";
+  if (!run?.active && !planOn) {
     await chrome.alarms.clear(RUN_ALARM);
     return;
   }
@@ -647,7 +1045,8 @@ async function resumeRun() {
   const { jobs = [] } = await chrome.storage.local.get("jobs");
   const owed = jobs.filter((job) => job.href && !job.detail && !queued.has(job.key));
   if (!owed.length) {
-    await markRunDone();
+    if (planOn) pumpPlan();
+    else await markRunDone();
     return;
   }
 
@@ -670,6 +1069,43 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 resumeRun();
 
 // ---------------------------------------------------------------------------
+// Remote only
+//
+// Only remote jobs are bid on. The boards' own searches ask for remote where
+// they can, but none of them can be taken at its word: Jobright's feed is
+// whatever its recommendations are, BestJobs and DevJob have no filter at all,
+// and Built In's "Fully Remote" lists "Remote or Hybrid" too. So every job is
+// checked twice, against what the board says (workplace.js has the rules):
+//
+//   - its card, as it arrives: the work-type label the board printed on it
+//     (job.workplace), its title, its location. A card that says hybrid or
+//     on-site is dropped like a duplicate — never stored, never listed, never
+//     opened. That is most of them, and it costs nothing.
+//   - its posting, once read: the page's own work-type field and structured
+//     data (detail.workplace), and what the description requires ("3 days a
+//     week in the office"). A job that turns out not to be remote is shown as
+//     such and is neither written for nor saved.
+//
+// A job nothing speaks for either way is kept: it came from a remote search.
+// ---------------------------------------------------------------------------
+
+const Workplace = globalThis.BidbotWorkplace;
+
+const cardVerdict = (job) =>
+  Workplace.verdict({ labels: job.workplace, title: job.title, location: job.location });
+
+const postingVerdict = (job, detail) =>
+  Workplace.verdict({
+    labels: [...[].concat(job.workplace || []), ...[].concat(detail.workplace || [])],
+    title: job.title,
+    location: job.location,
+    description: detail.descriptionText
+  });
+
+// What the panel shows for a job dropped at its posting.
+const notRemoteOf = (verdict) => ({ workplace: verdict.workplace, via: verdict.via, text: verdict.text });
+
+// ---------------------------------------------------------------------------
 // Stage one: the duplicate filter
 //
 // Every card the feed finds is a candidate. The collector is asked about it
@@ -690,7 +1126,55 @@ resumeRun();
 // run started before the backend was up apply to the same company twice: every
 // check failed, every card went through, and by the time the slow queue got to
 // saving them the backend was up and took them all.
+//
+// The collector only knows what has been saved, and a job takes minutes to
+// reach it. Left at that, every card of one company that arrives before the
+// first is saved reads as new, and all of them get generated and saved. So the
+// first card through claims its company, and the claim drops the others here,
+// for the same price as the collector saying no. A claim is held until the job
+// is saved, when the collector takes over, and let go if the job fails, so the
+// company can be tried again. It rides on the stored job, because the worker
+// can be taken mid-run and the jobs still owed have to keep theirs.
 // ---------------------------------------------------------------------------
+
+// The same function as backend/src/db.js, which explains it. Keep them equal.
+const LEGAL_FORM = /[\s,.]+(inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|ag|sa|bv|pty|pvt|private|lp|llp)\.?$/;
+
+function companyKey(name) {
+  const plain = String(name || "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .trim();
+  let core = plain
+    .replace(/\s*\([^)]*\)$/, "")
+    .replace(/^the\s+/, "")
+    .replace(/&/g, " and ");
+  // "Foo Co., Ltd." ends in two of them.
+  for (let last = null; last !== core; ) {
+    last = core;
+    core = core.replace(LEGAL_FORM, "");
+  }
+  return core.replace(/[^\p{L}\p{N}]+/gu, "") || plain;
+}
+
+const claimed = new Set(); // applicant + company of every job holding its company
+let claimsLoaded = null;
+
+const loadClaims = () =>
+  (claimsLoaded ??= chrome.storage.local.get("jobs").then(({ jobs = [] }) => {
+    for (const job of jobs) if (job.claim) claimed.add(job.claim);
+  }));
+
+// Scoped to the applicant like the collector's own rule: a list kept across a
+// switch of profile says nothing about the new applicant. A card with no
+// company has nothing to claim.
+async function claimOf(job) {
+  const company = companyKey(job.company);
+  if (!company) return null;
+  const profile = await profileForJob(job);
+  return `${String(profile?.applicant || "").trim().toLowerCase()}␟${company}`;
+}
 
 const checkQueue = [];
 const checked = new Set(); // candidates ever filtered, so a re-scan cannot re-ask
@@ -713,17 +1197,47 @@ async function drainChecks() {
   const release = holdWorker();
 
   try {
+    await loadClaims();
+    await getPlanRun();
+
     while (checkQueue.length) {
       const signal = runSignal();
       if (signal?.aborted) break;
 
-      // The list is full; further candidates are not worth asking about.
-      if (acceptedCount >= MAX_STORED) {
+      // The list is full — or, in a plan, the step's cap is reached; further
+      // candidates are not worth asking about.
+      if (acceptedCount >= acceptLimit()) {
         checkQueue.length = 0;
         break;
       }
 
       const job = checkQueue.shift();
+      // In a plan, which step and title found it and which profile it is
+      // written with — set before the claim, which is scoped to that
+      // profile's applicant.
+      await stampJob(job);
+
+      // Hybrid or on-site by its own card. Asked before anything else: it
+      // needs no collector and no claim, and a job that is not remote must
+      // not hold its company against one that is.
+      const card = cardVerdict(job);
+      if (card.remote === false) {
+        notRemoteCount++;
+        await note(job, "notRemote");
+        console.log(`[jobright] not remote (${card.workplace}, ${card.via} "${card.text}"): ${job.title} — ${job.company || "?"}`);
+        queueStatus();
+        continue;
+      }
+
+      // This company is already spoken for in this run. Asked first, because
+      // it holds with saving off and with the collector down.
+      const claim = await claimOf(job);
+      if (claim && claimed.has(claim)) {
+        skippedCount++;
+        await note(job, "duplicates");
+        queueStatus();
+        continue;
+      }
 
       // Only meaningful while saving is on: with it off the collector holds
       // nothing, so every candidate is new.
@@ -766,18 +1280,27 @@ async function drainChecks() {
       // queue rather than inside it: nothing is fetched and nothing is spent.
       if (check.exists) {
         skippedCount++;
+        await note(job, "duplicates");
         queueStatus();
         continue;
+      }
+
+      // A card with no link can never be worked, so it holds nothing against
+      // one that can.
+      if (claim && job.href) {
+        claimed.add(claim);
+        job.claim = claim;
       }
 
       acceptedCount++;
       await addJob(job);
       broadcast({ type: "JOB_ADDED", job });
+      await countAccepted(job);
 
       // A check that failed rides along, so the panel can say the job was
       // saved without a working duplicate check.
       enqueue(check.error ? { ...job, checkError: check.error } : job);
-      tellFeed({ type: "ACCEPTED", count: acceptedCount });
+      tellFeed({ type: "ACCEPTED", count: feedAcceptedCount() });
     }
   } finally {
     release();
@@ -785,6 +1308,7 @@ async function drainChecks() {
     // Only meaningful while the filter is running and waiting on it.
     collectorDown = null;
     queueStatus();
+    pumpPlan();
   }
 }
 
@@ -817,6 +1341,7 @@ function queueStatus(extra = {}) {
       visited: visitedCount,
       saved: savedCount,
       skipped: skippedCount,
+      notRemote: notRemoteCount,
       accepted: acceptedCount,
       checking: checkQueue.length,
       collectorDown,
@@ -824,6 +1349,189 @@ function queueStatus(extra = {}) {
       ...extra
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// The daily resume cap and token use
+//
+// Every resume written counts against its applicant's day — from a plan, a
+// run started with Start, or Manual mode alike — and once the day's cap is
+// reached no more are written for that applicant until local midnight. Jobs
+// are still collected and filtered; nothing is saved for them, so a later run
+// picks them up. OpenAI's `usage` from every answer is added to the day and to
+// the run's history entry. Tokens are recorded, not capped.
+// ---------------------------------------------------------------------------
+
+const DEFAULT_RESUME_CAP = 150;
+const USAGE_DAYS_KEPT = 31;
+
+// The local calendar day, YYYY-MM-DD: the cap starts again at local midnight.
+function dayKey(ms = Date.now()) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const applicantOf = (profile) => String(profile?.applicant || "").trim() || "(no applicant)";
+const emptyTokens = () => ({ prompt: 0, completion: 0, total: 0 });
+
+async function getUsageDays() {
+  const { usageDays = {} } = await chrome.storage.local.get("usageDays");
+  return usageDays;
+}
+
+const dayIn = (days, key = dayKey()) => {
+  const day = (days[key] ??= { resumes: {}, tokens: emptyTokens() });
+  day.applications ??= {};
+  return day;
+};
+
+// Read, change and write one at a time: the queue and Manual mode can both
+// finish a resume at the same moment.
+let usageChain = Promise.resolve();
+function updateToday(change) {
+  const next = usageChain.then(async () => {
+    const days = await getUsageDays();
+    change(dayIn(days));
+    const kept = Object.keys(days).sort().slice(-USAGE_DAYS_KEPT);
+    await chrome.storage.local.set({ usageDays: Object.fromEntries(kept.map((k) => [k, days[k]])) });
+  });
+  usageChain = next.catch(() => {});
+  return next;
+}
+
+async function usageToday() {
+  return { date: dayKey(), ...dayIn(await getUsageDays()) };
+}
+
+// Where a profile's applicant stands today.
+async function capFor(profile) {
+  const cap = (await getAutomation()).resumeCap;
+  const applicant = applicantOf(profile);
+  const count = (await usageToday()).resumes[applicant] || 0;
+  return { applicant, cap, count, reached: count >= cap };
+}
+
+const capText = (c) => `${c.applicant} has reached today's cap of ${c.cap} resumes`;
+
+// What a job gets instead of a resume once its applicant's cap is reached.
+const cappedResume = (c, then) => ({
+  ok: false,
+  capped: true,
+  applicant: c.applicant,
+  cap: c.cap,
+  error: `${capText(c)} — ${then}`
+});
+
+function tokensOf(usage) {
+  const prompt = Number(usage?.prompt_tokens) || 0;
+  const completion = Number(usage?.completion_tokens) || 0;
+  return { prompt, completion, total: Number(usage?.total_tokens) || prompt + completion };
+}
+
+function addTokens(into, t) {
+  into.prompt += t.prompt;
+  into.completion += t.completion;
+  into.total += t.total;
+}
+
+// One answer's tokens, added to the day and, for a job in a run, to its run.
+async function countTokens(usage, job = null) {
+  if (!usage) return;
+  const t = tokensOf(usage);
+  await updateToday((day) => addTokens(day.tokens, t));
+  if (job) await noteTokens(job, t);
+}
+
+// Applications submitted today, per applicant: the application cap's count.
+async function applicationsToday(applicant) {
+  return (await usageToday()).applications[String(applicant || "").trim() || "(no applicant)"] || 0;
+}
+
+async function countApplication(applicant) {
+  const who = String(applicant || "").trim() || "(no applicant)";
+  await updateToday((day) => {
+    day.applications[who] = (day.applications[who] || 0) + 1;
+  });
+}
+
+async function countResume(profile) {
+  const applicant = applicantOf(profile);
+  await updateToday((day) => {
+    day.resumes[applicant] = (day.resumes[applicant] || 0) + 1;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Retries in a plan run
+//
+// Nobody is watching a plan run to press Start again, so a failure that is the
+// moment's and not the job's is tried again before the job is given up on: no
+// response at all, OpenAI saying it is busy (429) or failing on its side
+// (5xx), a posting tab that never finished loading. Three more tries, after
+// these waits. A run started from the panel is not held up: its failures are
+// shown at once, as before.
+//
+// After the last try the job is left as it is — nothing reached the collector,
+// so /get-item still says it is missing and a later run picks it up.
+// ---------------------------------------------------------------------------
+
+const RETRY_DELAYS_MS = [30 * 1000, 2 * 60 * 1000, 5 * 60 * 1000];
+
+const waitText = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
+
+// `attempt` returns a result: { ok, error, transient, stopped }. Returns the
+// first that is not transient, or the last one, its error saying the job was
+// left for a later run.
+async function withRetries(job, signal, what, attempt) {
+  for (let tries = 0; ; tries++) {
+    const result = await attempt();
+    if (!result?.transient || result.stopped || signal?.aborted) return result;
+    if (!planOn(await getPlanRun())) return result;
+    if (tries >= RETRY_DELAYS_MS.length) {
+      return { ...result, error: `${result.error} — tried ${tries + 1} times; left for a later run` };
+    }
+    const delay = RETRY_DELAYS_MS[tries];
+    console.warn(`[jobright] ${what} for "${job.title}" failed (${result.error}) — trying again in ${waitText(delay)}`);
+    await note(job, "retries");
+    queueStatus({ current: `${job.title} — ${what} failed, trying again in ${waitText(delay)}` });
+    try {
+      await wait(delay, signal);
+    } catch {
+      return { ok: false, stopped: true, error: STOPPED };
+    }
+  }
+}
+
+// A posting tab that did not load: its load timed out, or Chrome is showing
+// its own error page (no connection, DNS) where the page should be.
+const tabDidNotLoad = (message) => /timed out loading|showing error page|ERR_[A-Z_]+/i.test(message);
+
+// Writes a job's resume. In a plan run, an answer that fails its profile's
+// quality rules is written once more, the failures listed after the job
+// description and master resume; failing again, it is saved held for review,
+// the failures its reasons. A run started from the panel only shows them.
+async function writeResume(job, detail, signal, profile) {
+  const generate = (corrections) =>
+    withRetries(job, signal, corrections ? "writing the resume again" : "writing the resume", () =>
+      generateResume(profile, detail, signal, { corrections })
+    );
+
+  const first = await generate(null);
+  await countTokens(first.usage, job);
+  if (!first.ok || !first.gate?.length || !planOn(await getPlanRun())) return first;
+
+  await note(job, "regenerated");
+  queueStatus({ current: `${job.title} — writing resume again: ${first.gate.length} rule(s) broken` });
+  const second = await generate(first.gate);
+  await countTokens(second.usage, job);
+  if (second.stopped) return second;
+  if (second.ok) {
+    return second.gate?.length
+      ? { ...second, regenerated: first.gate, hold: second.gate }
+      : { ...second, regenerated: first.gate };
+  }
+  // No second answer came: the first is kept, held.
+  return { ...first, regenerated: first.gate, hold: [...first.gate, `writing it again failed: ${second.error}`] };
 }
 
 async function drain() {
@@ -840,31 +1548,74 @@ async function drain() {
       const job = queue.shift();
       queueStatus({ current: job.title });
 
-      // Everything here has already cleared the duplicate filter, so this
-      // stage is only the slow work: open, read, generate, save.
-      let detail;
-      try {
-        detail = await visitJob(job, signal);
-      } catch (err) {
-        detail = wasStopped(err)
-          ? { ok: false, stopped: true }
-          : { ok: false, error: err?.message || String(err) };
+      // The filter's answer can be old by now: a job kept across a Stop, one a
+      // Manual save got to first, or one whose worker was taken after the save
+      // but before the result was stored. Asked again here, while saying no
+      // still costs nothing. Past this point it is only the slow work: open,
+      // read, generate, save.
+      if (saveEnabled) {
+        const check = await checkExisting(job, signal);
+        if (check.stopped) {
+          queue.unshift(job);
+          break;
+        }
+        if (check.exists) {
+          skippedCount++;
+          await note(job, "duplicates");
+          const detail = { ok: true, duplicate: true };
+          await updateJob(job.key, { detail });
+          broadcast({ type: "JOB_DETAIL", key: job.key, detail });
+          continue;
+        }
+      }
+
+      const detail = await withRetries(job, signal, "reading the posting", async () => {
+        try {
+          return await visitJob(job, signal);
+        } catch (err) {
+          if (wasStopped(err)) return { ok: false, stopped: true };
+          const error = err?.message || String(err);
+          return { ok: false, error, transient: tabDidNotLoad(error) };
+        }
+      });
+
+      // Remote only, once more on the posting itself. A job that turns out
+      // hybrid or on-site is reported and goes no further: no resume is
+      // written for it and nothing is sent.
+      if (detail.ok && !detail.isLinkedIn) {
+        const posting = postingVerdict(job, detail);
+        if (posting.remote === false) {
+          detail.notRemote = notRemoteOf(posting);
+          notRemoteCount++;
+          await note(job, "notRemote");
+        }
       }
 
       // Only non-LinkedIn jobs are saved — a LinkedIn origin ends the pass at
       // the closed tab, with nothing read and nothing sent.
-      if (saveEnabled && detail.ok && !detail.isLinkedIn) {
+      if (saveEnabled && detail.ok && !detail.isLinkedIn && !detail.notRemote) {
         queueStatus({ current: `${job.title} — writing resume` });
-        const profile = await getProfile();
-        detail.resume = await generateResume(profile, detail, signal);
-        if (detail.resume.ok) generatedCount++;
+        const profile = await profileForJob(job);
+        const cap = profile && (await capFor(profile));
+        if (!profile) {
+          detail.resume = { ok: false, error: `the profile "${job.profileName}" this job was routed to is no longer saved` };
+        } else if (cap.reached) {
+          detail.resume = cappedResume(cap, "not written; a later run picks this job up");
+        } else {
+          detail.resume = await writeResume(job, detail, signal, profile);
+          if (detail.resume.ok) await countResume(profile);
+        }
+        if (detail.resume.ok) {
+          generatedCount++;
+          await note(job, "generated");
+        }
 
         // Nothing is sent unless the resume actually built. A job that fails
         // here is deliberately left unsaved rather than stored half-done —
         // which also means /get-item still reports it missing, so the next
         // run picks it up and tries again.
         if (detail.resume.ok) {
-          detail.save = await saveJob(job, detail, signal, profile);
+          detail.save = await withRetries(job, signal, "saving", () => saveJob(job, detail, signal, profile));
           if (detail.save.ok) savedCount++;
           // The duplicate check that let this job through did not answer
           // cleanly — worth surfacing, but not worth withholding the job over.
@@ -883,18 +1634,45 @@ async function drain() {
         break;
       }
 
+      // Nothing reached the collector, so nothing stands for this company any
+      // more and a later card may have it.
+      if (saveEnabled && !detail.save?.ok && !detail.save?.duplicate) {
+        claimed.delete(job.claim);
+        job.claim = null;
+      }
+
+      // The run's history: saved, or why not.
+      if (detail.save?.ok) await noteApplyHost(job, detail.apply);
+      // A plan step with Apply on: the saved job joins the application
+      // queue, or its held list while the record waits for review.
+      if (detail.save?.ok && job.apply && job.runId && planOn(await getPlanRun())) {
+        const profile = await profileForJob(job);
+        const queued = await applier.enqueue(job, detail, { applicant: profile?.applicant || "" });
+        if (queued.ok) detail.application = { id: queued.id, held: !!queued.held };
+      }
+      if (detail.save?.ok && detail.resume?.hold) await note(job, "held", detail.resume.hold.join("; "));
+      else if (detail.save?.ok) await note(job, "saved");
+      else if (!detail.ok) await note(job, "failed", detail.error || "the posting could not be read");
+      else if (detail.resume?.capped) await noteCapped(job, detail.resume);
+      else if (detail.resume && !detail.resume.ok && !detail.resume.skipped) await note(job, "failed", detail.resume.error);
+      else if (detail.resume?.skipped) await note(job, "failed", detail.resume.error);
+      else if (detail.save && !detail.save.ok && !detail.save.duplicate) await note(job, "failed", detail.save.error);
+      else if (detail.save?.duplicate) await note(job, "duplicates");
+
       visitedCount++;
-      await updateJob(job.key, { detail });
+      await updateJob(job.key, { detail, claim: job.claim });
       broadcast({ type: "JOB_DETAIL", key: job.key, detail });
 
       // Politeness toward jobright.ai for having opened a page. Duplicates
-      // never reach this queue, so every job here did open one.
-      if (queue.length && !signal?.aborted) await sleep(DETAIL_GAP_MS);
+      // never reach this queue, so every job here did open one — except one
+      // whose description came with the list.
+      if (queue.length && !signal?.aborted && !detail.fromList) await sleep(DETAIL_GAP_MS);
     }
   } finally {
     release();
     draining = false;
     queueStatus({ drained: true });
+    pumpPlan();
   }
 }
 
@@ -945,7 +1723,7 @@ function describeFetchError(err, url) {
 // and the caller waits for the collector rather than guessing.
 async function checkExisting(job, signal) {
   try {
-    const profile = await getProfile();
+    const profile = await profileForJob(job);
     const { res, data } = await postJson(
       CHECK_ENDPOINT,
       {
@@ -1035,6 +1813,44 @@ const escapeHtml = (s) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+
+// Escaped text with one exception: bold. A prompt may ask for keywords in
+// <strong> (the EU prompts do), and a model may write **markdown bold** — both
+// come out as <strong>. Only the four exact escaped tags are turned back into
+// markup, so a tag with any attribute, or any other tag, stays visible text.
+// Each string is balanced on its own: an opening tag left open is closed at its
+// end, and a closing tag with nothing open stays as text.
+const EMPHASIS_TAG = /&lt;(\/?)(strong|b)&gt;/gi;
+
+function richText(s) {
+  const marked = String(s).replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>");
+  const escaped = escapeHtml(marked);
+
+  const open = [];
+  let out = "";
+  let last = 0;
+  for (const m of escaped.matchAll(EMPHASIS_TAG)) {
+    out += escaped.slice(last, m.index);
+    last = m.index + m[0].length;
+    const tag = m[2].toLowerCase();
+    if (!m[1]) {
+      open.push(tag);
+      out += `<${tag}>`;
+    } else if (open.includes(tag)) {
+      // Closes everything opened inside it too, so the markup always nests.
+      while (open.length) {
+        const top = open.pop();
+        out += `</${top}>`;
+        if (top === tag) break;
+      }
+    } else {
+      out += m[0];
+    }
+  }
+  out += escaped.slice(last);
+  while (open.length) out += `</${open.pop()}>`;
+  return out;
+}
 
 // One role's block: from <div class="job"> through its bullet list and the
 // closing tag after it. Every block in the template matches; the first one is
@@ -1130,7 +1946,7 @@ function removeByClass(html, cls) {
   return html;
 }
 
-const bulletsHtml = (bullets) => bullets.map((b) => `      <li>${escapeHtml(b)}</li>`).join("\n");
+const bulletsHtml = (bullets) => bullets.map((b) => `      <li>${richText(b)}</li>`).join("\n");
 
 function jobHtml(pattern, entry, index) {
   let html = pattern;
@@ -1232,6 +2048,9 @@ function fillContact(html, contact) {
 // "Label: a, b, c", so the split costs that style nothing.
 function skillsHtml(lines) {
   return lines
+    // "**Languages & Frameworks:** Java" — the template bolds the label itself,
+    // so markdown bold is only noise here.
+    .map((line) => String(line).replace(/\*\*/g, "").trim())
     .map((line) => {
       const i = String(line).indexOf(":");
       if (i === -1) return `    <p>${escapeHtml(line)}</p>`;
@@ -1256,7 +2075,7 @@ function buildResumeHtml(template, data) {
 
   html = html.replace(
     /(<p[^>]*id="summary"[^>]*>)([\s\S]*?)(<\/p>)/,
-    (_m, open, _inner, close) => `${open}${escapeHtml(data.SUMMARY)}${close}`
+    (_m, open, _inner, close) => `${open}${richText(data.SUMMARY)}${close}`
   );
 
   html = html.replace(
@@ -1720,7 +2539,21 @@ const GENERATE_TIMEOUT_MS = 120000;
 const OPENAI_NETWORK_RETRIES = 2;
 const OPENAI_RETRY_DELAY_MS = 3000;
 
-async function generateResume(profile, detail, signal) {
+// {{FULL_NAME}}, {{EMAIL}} and the like: the holes a template leaves for the
+// applicant to fill, in the two texts that end up on the resume.
+const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/g;
+const PLACEHOLDER_FIELDS = { masterResume: "master resume", fixedSummary: "fixed summary" };
+
+function unfilledPlaceholders(profile) {
+  return Object.entries(PLACEHOLDER_FIELDS)
+    .map(([key, field]) => ({ field, tokens: [...new Set(String(profile?.[key] || "").match(PLACEHOLDER_RE) || [])] }))
+    .filter((u) => u.tokens.length);
+}
+
+// `corrections`, when given, are the quality failures of an earlier answer
+// for this job: listed after the job description and master resume, so the
+// prompt goes out unchanged.
+async function generateResume(profile, detail, signal, { corrections = null } = {}) {
   if (!profile.apiKey) {
     return { ok: false, skipped: true, error: "no API key set — open ChatGPT setting on the Generate tab" };
   }
@@ -1729,6 +2562,18 @@ async function generateResume(profile, detail, signal) {
   const description = detail.descriptionText;
   if (!description) {
     return { ok: false, skipped: true, error: "no description was read from the page" };
+  }
+
+  // A template's {{FULL_NAME}} left in place would go to the model and come
+  // back on the resume an employer reads. Refused before any request is made.
+  const unfilled = unfilledPlaceholders(profile);
+  if (unfilled.length) {
+    return {
+      ok: false,
+      error:
+        `the ${unfilled.map((u) => `${u.field} still has ${u.tokens.join(", ")}`).join("; ")} — ` +
+        "fill them in under Settings → ChatGPT setting and Save"
+    };
   }
 
   let template;
@@ -1746,9 +2591,10 @@ async function generateResume(profile, detail, signal) {
   // model cannot mistake the candidate's resume for part of the job posting.
   // With no master resume set, the job description goes out on its own.
   const masterResume = (profile.masterResume || "").trim();
-  const userContent = masterResume
+  const inputs = masterResume
     ? `=== JOB DESCRIPTION ===\n${description}\n\n=== MASTER RESUME ===\n${masterResume}`
     : description;
+  const userContent = corrections?.length ? `${inputs}\n\n${Quality.correctionsText(corrections)}` : inputs;
   if (!masterResume) {
     console.warn("[jobright] no master resume set in ChatGPT setting — sending the job description only");
   }
@@ -1813,7 +2659,10 @@ async function generateResume(profile, detail, signal) {
       // OpenAI puts the useful part in error.message; the status alone is
       // rarely enough to tell a bad key from a bad model name.
       const detailMsg = data?.error?.message || res.statusText;
-      return { ok: false, error: `HTTP ${res.status} — ${detailMsg}` };
+      // Busy or failing on OpenAI's side: worth another try later. A 4xx
+      // otherwise — a bad key, an unknown model — stays as it is.
+      const transient = res.status === 429 || res.status >= 500;
+      return { ok: false, error: `HTTP ${res.status} — ${detailMsg}`, transient };
     }
 
     const text = data?.choices?.[0]?.message?.content?.trim();
@@ -1823,7 +2672,10 @@ async function generateResume(profile, detail, signal) {
     // console gets too noisy.
     console.log("[jobright] ← OpenAI answer:\n" + (text || "(empty)"));
 
-    if (!text) return { ok: false, error: "the model returned an empty answer" };
+    // What the answer cost, counted whatever became of it.
+    const usage = data?.usage ?? null;
+
+    if (!text) return { ok: false, error: "the model returned an empty answer", usage };
 
     let parsed;
     try {
@@ -1831,11 +2683,24 @@ async function generateResume(profile, detail, signal) {
     } catch (err) {
       // Keep the raw answer on the result so a malformed reply can be read in
       // the panel instead of only being described.
-      return { ok: false, error: err.message, raw: text };
+      return { ok: false, error: err.message, raw: text, usage };
     }
+
+    // A pinned summary replaces the model's before anything is built, so the
+    // page, the panel and the PDF all show the same text.
+    const fixedSummary = String(profile.fixedSummary || "").trim();
+    if (fixedSummary) parsed.SUMMARY = fixedSummary;
 
     const { html, warnings } = buildResumeHtml(template, parsed);
     if (!parsed.coverletter) warnings.push("no coverletter in the answer");
+
+    // The quality gate: the profile's rules, placeholders, the fixed summary.
+    // What is done about a failure is the caller's to decide.
+    const gate = Quality.checkAnswer(parsed, Quality.parseRules(profile).rules, {
+      fixedSummary,
+      summaryPlaced: !fixedSummary || html.includes(richText(fixedSummary)),
+      coverletter: parsed.coverletter
+    });
 
     return {
       ok: true,
@@ -1844,18 +2709,21 @@ async function generateResume(profile, detail, signal) {
       data: parsed,
       raw: text,
       warnings,
-      model: data?.model || profile.model
+      model: data?.model || profile.model,
+      usage,
+      gate
     };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
+    const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
     return {
       ok: false,
-      error:
-        err?.name === "TimeoutError" || err?.name === "AbortError"
-          ? `no answer in ${GENERATE_TIMEOUT_MS / 1000}s`
-          : isNetworkError(err)
-            ? `could not reach OpenAI (${err.message}) — check the internet connection, VPN, proxy or firewall`
-            : `${err?.message || err}`
+      error: timedOut
+        ? `no answer in ${GENERATE_TIMEOUT_MS / 1000}s`
+        : isNetworkError(err)
+          ? `could not reach OpenAI (${err.message}) — check the internet connection, VPN, proxy or firewall`
+          : `${err?.message || err}`,
+      transient: timedOut || isNetworkError(err)
     };
   }
 }
@@ -1877,6 +2745,67 @@ const isNetworkError = (err) =>
 
 const TEST_MESSAGE =
   "Hello, GPT. can you receive this message? if you received data, reply OK or not reply NOT";
+// ---------------------------------------------------------------------------
+// An open question on an application form ("Why do you want to join us?"),
+// answered from the job description and the two resumes (design decision 12).
+// The request carries no applicant detail and no stored answer: only the
+// question, the posting, the tailored resume, the master resume and the
+// field's length limit.
+// ---------------------------------------------------------------------------
+
+const ANSWER_TIMEOUT_MS = 60000;
+
+async function generateAnswer(profile, { question, limit, description, tailored, master }, job = null) {
+  if (!profile?.apiKey) return { ok: false, error: "no API key set" };
+  const max = Math.max(50, Math.min(Number(limit) || 1500, 4000));
+  const messages = [
+    {
+      role: "system",
+      content: [
+        "You write the candidate's answer to one question on a job application form.",
+        "Use only facts found in the resumes and the job description below; claim nothing else.",
+        `Plain text in the first person, no greeting or sign-off, at most ${max} characters.`
+      ].join(" ")
+    },
+    {
+      role: "user",
+      content: [
+        `Question: ${question}`,
+        `Length limit: ${max} characters`,
+        "",
+        "Job description:",
+        String(description || "").slice(0, 12000),
+        "",
+        "Tailored resume:",
+        String(tailored || "").slice(0, 12000),
+        "",
+        "Master resume:",
+        String(master || "").slice(0, 12000)
+      ].join("\n")
+    }
+  ];
+  try {
+    const res = await fetch(OPENAI_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${profile.apiKey}` },
+      body: JSON.stringify({ model: profile.model, messages }),
+      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS)
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status} — ${data?.error?.message || res.statusText}` };
+    await countTokens(data?.usage, job?.runId ? { runId: job.runId, pair: job.pair } : null);
+    const text = String(data?.choices?.[0]?.message?.content || "").trim();
+    return text ? { ok: true, text } : { ok: false, error: "the answer came back empty" };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
 const TEST_TIMEOUT_MS = 20000;
 
 async function testConnection(apiKey, model) {
@@ -1956,17 +2885,32 @@ async function saveJob(job, detail, signal, profile) {
     user: profile?.countryName || "",
     // Who applied. Written to the record so the duplicate check above has
     // something to match the next run against.
-    profile: profile?.applicant || ""
+    profile: profile?.applicant || "",
+    // The check was made before the generation, and that can be minutes ago:
+    // the collector makes it again, in the same step as the save.
+    unique: true,
+    // Failed the quality gate twice: filed pending, whatever the tab's
+    // Automatic setting, with the reasons shown on the dashboard. Sent only
+    // when set, so an ordinary save is the same request as before.
+    ...(detail.resume?.hold?.length ? { hold: true, holdReasons: detail.resume.hold } : {})
   };
 
   try {
-    const { res } = await postJson(SAVE_ENDPOINT, payload, signal);
+    const { res, data } = await postJson(SAVE_ENDPOINT, payload, signal);
+    if (res.status === 409 && data?.duplicate) {
+      return { ok: false, duplicate: true, status: res.status, error: data.error };
+    }
+    // The record's id, and whether it waits for review: the application
+    // queue needs both.
     return res.ok
-      ? { ok: true, status: res.status }
+      ? { ok: true, status: res.status, id: data?.id ?? null, recordStatus: data?.status || (res.status === 202 ? "pending" : null) }
       : { ok: false, status: res.status, error: `HTTP ${res.status} ${res.statusText}` };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
-    return { ok: false, error: describeFetchError(err, SAVE_ENDPOINT) };
+    // No response: tried again in a plan run. If the first POST did land, the
+    // collector's unique check answers the retry with 409, which is recorded
+    // as a duplicate rather than saved twice.
+    return { ok: false, error: describeFetchError(err, SAVE_ENDPOINT), transient: true };
   }
 }
 
@@ -2029,7 +2973,13 @@ async function generateManual(input) {
       descriptionHtml: manualDescriptionHtml(description)
     };
 
+    const cap = await capFor(profile);
+    if (cap.reached) {
+      return { ok: true, resume: cappedResume(cap, "raise the cap under Settings → Automation, or write it tomorrow"), save: null };
+    }
     const resume = await generateResume(profile, detail, undefined);
+    await countTokens(resume.usage);
+    if (resume.ok) await countResume(profile);
     // Same rule as the queue: nothing is sent unless the resume built, so a
     // failed generation leaves the collector untouched rather than storing a
     // job with no documents against it.
@@ -2041,7 +2991,7 @@ async function generateManual(input) {
     // the feed run did, and a hand-typed job is not part of one.
     const save = await saveJob(job, detail, undefined, profile);
 
-    return { ok: true, resume, save, duplicate: false, checkError: check.error };
+    return { ok: true, resume, save, duplicate: !!save.duplicate, checkError: check.error };
   } finally {
     release();
     manualBusy = false;
@@ -2069,8 +3019,42 @@ async function createDetailTab(url) {
   return chrome.tabs.create(base);
 }
 
+// What a detail page would have given, for a job whose list already carried
+// the description (Himalayas and Greenhouse: their APIs return the whole
+// posting).
+function prefetchedDetail(job) {
+  const { descriptionHtml, descriptionText } = job.prefetched;
+  return {
+    ok: true,
+    url: job.href,
+    ready: true,
+    isLinkedIn: false,
+    originHref: null,
+    originText: null,
+    descriptionHtml,
+    descriptionText,
+    descriptionFound: true,
+    staleDetailClass: false,
+    fromList: true,
+    apply: Auto.applyTarget(job.applyUrl ? { kind: "link", url: job.applyUrl } : null, job.href)
+  };
+}
+
+// Where the posting applies, for the history and later the locator. A board
+// that names the original posting (Jobright's "original job post") is taken at
+// its word; otherwise the page's own Apply control. A page that cannot say
+// leaves the posting's own host.
+async function findApply(tabId, job, detail) {
+  if (detail.originHref) return Auto.applyTarget({ kind: "link", url: detail.originHref }, job.href);
+  const found = await chrome.tabs.sendMessage(tabId, { type: "FIND_APPLY" }).catch(() => null);
+  return Auto.applyTarget(found?.ok ? found : null, job.href);
+}
+
 async function visitJob(job, signal) {
   if (signal?.aborted) throw new Error(STOPPED);
+
+  // Nothing to open: the description came with the list.
+  if (job.prefetched?.descriptionText) return prefetchedDetail(job);
 
   const tab = await createDetailTab(job.href);
 
@@ -2088,6 +3072,7 @@ async function visitJob(job, signal) {
     if (!detail || typeof detail !== "object") {
       throw new Error("no reading came back from the detail page");
     }
+    detail.apply = await findApply(tab.id, job, detail);
     return detail;
   } finally {
     signal?.removeEventListener("abort", closeNow);
@@ -2095,6 +3080,1009 @@ async function visitJob(job, signal) {
     // origin, but a tab opened to be read has no reason to outlive the read.
     await chrome.tabs.remove(tab.id).catch(() => {});
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bid plans
+//
+// A plan is an ordered list of steps — a board, the titles to search there, the
+// profile to write with or "route by title", a cap on new jobs — run as the
+// (step, title) pairs it expands to, one after another, each through
+// startFeed exactly as if Start had been pressed with that board and title.
+// A pair is over when its board has said its harvest is complete and both
+// queues are empty; only then does the next one start, so two pairs never
+// share the board tab or the queues.
+//
+// What is running is written down in storage.session, beside the run the
+// watchdog already resumes: a worker taken mid-plan comes back on the next
+// alarm, finishes the pair that was running (its jobs are still owed in the
+// list) and goes on with the next. Finished pairs are never run again.
+//
+// A card met under two titles of one step is read once: the filter's
+// `checked` set outlives a pair, and /get-item guards across runs.
+// ---------------------------------------------------------------------------
+
+// A board that has said nothing for this long, with nothing left in either
+// queue, has ended its pair whether or not it said so.
+const PAIR_IDLE_MS = 10 * 60 * 1000;
+// A history entry is kept per run, the last this many.
+const MAX_HISTORY = 60;
+
+// One alarm, for the earliest next slot of any enabled plan.
+const PLAN_ALARM = "plan-slot";
+
+const AUTOMATION_DEFAULTS = {
+  // No scheduled start while paused; Run now still works.
+  paused: false,
+  // A slot missed because Chrome was closed or asleep still runs this long
+  // after its time.
+  graceMinutes: Auto.DEFAULT_GRACE_MINUTES,
+  // Resumes written per applicant per local day, at most.
+  resumeCap: DEFAULT_RESUME_CAP,
+  // Applications submitted per applicant per local day, at most.
+  applyCap: Applying.DEFAULT_APPLY_CAP,
+  // Routing by region: { EU: { rules: [{ words, profile }], fallback } }.
+  routing: {}
+};
+
+async function getAutomation() {
+  const { automation } = await chrome.storage.local.get("automation");
+  return { ...AUTOMATION_DEFAULTS, ...(automation || {}) };
+}
+
+async function setAutomation(patch) {
+  const next = { ...(await getAutomation()), ...patch };
+  next.paused = !!next.paused;
+  const grace = Math.trunc(Number(next.graceMinutes));
+  next.graceMinutes = Number.isFinite(grace) && grace >= 0 && grace <= 24 * 60 ? grace : Auto.DEFAULT_GRACE_MINUTES;
+  const cap = Math.trunc(Number(next.resumeCap));
+  next.resumeCap = Number.isFinite(cap) && cap >= 1 && cap <= 10000 ? cap : DEFAULT_RESUME_CAP;
+  const applyCap = Math.trunc(Number(next.applyCap));
+  next.applyCap = Number.isFinite(applyCap) && applyCap >= 1 && applyCap <= 1000 ? applyCap : Applying.DEFAULT_APPLY_CAP;
+  await chrome.storage.local.set({ automation: next });
+  await armSchedule();
+  return next;
+}
+
+async function getPlans() {
+  const { plans = [] } = await chrome.storage.local.get("plans");
+  return plans.map(Auto.normalizePlan);
+}
+
+// What a plan is checked against: the boards, the saved profiles and routing.
+async function planContext() {
+  const sources = Object.fromEntries(
+    Object.entries(SOURCES).map(([key, s]) => [
+      key,
+      { name: s.name, region: s.region, script: s.script, searchable: sourceUrl(key, "x") !== null }
+    ])
+  );
+  return { sources, profiles: await getSavedProfiles(), routing: (await getAutomation()).routing };
+}
+
+const planErrorText = (errors) => errors.map((e) => e.message).join("; ");
+
+async function savePlan(input) {
+  const plan = Auto.normalizePlan(input);
+  const errors = Auto.validatePlan(plan, await planContext());
+  if (errors.length) return { ok: false, errors, error: planErrorText(errors) };
+
+  const plans = await getPlans();
+  const i = plans.findIndex((p) => p.id === plan.id);
+  const before = i === -1 ? null : plans[i];
+  if (i === -1) plans.push(plan);
+  else plans[i] = plan;
+  await chrome.storage.local.set({ plans });
+
+  // A plan switched on, or given new times, owes nothing for the slots that
+  // came before: its schedule counts from now.
+  const rescheduled =
+    !before || (plan.enabled && !before.enabled) || JSON.stringify(before.schedule) !== JSON.stringify(plan.schedule);
+  if (rescheduled) await setScheduleMark(plan.id, Date.now());
+
+  await armSchedule();
+  return { ok: true, plan, plans };
+}
+
+async function deletePlan(id) {
+  const plans = (await getPlans()).filter((p) => p.id !== id);
+  await chrome.storage.local.set({ plans });
+  const { scheduleMarks = {} } = await chrome.storage.local.get("scheduleMarks");
+  delete scheduleMarks[id];
+  await chrome.storage.local.set({ scheduleMarks });
+  await armSchedule();
+  return { ok: true, plans };
+}
+
+// Routing for one region, checked against the saved profiles: a rule may only
+// send a job to a profile of its own region.
+async function saveRouting(region, input) {
+  region = region === "EU" ? "EU" : "US";
+  const routing = Auto.normalizeRouting(input);
+  const errors = Auto.validateRouting(region, routing, await getSavedProfiles());
+  if (errors.length) return { ok: false, errors, error: errors.join("; ") };
+  const automation = await getAutomation();
+  await setAutomation({ routing: { ...automation.routing, [region]: routing } });
+  return { ok: true, ...(await automationState()) };
+}
+
+const pickAutomation = (patch) =>
+  Object.fromEntries(["paused", "graceMinutes", "resumeCap", "applyCap"].filter((k) => patch?.[k] !== undefined).map((k) => [k, patch[k]]));
+
+// Everything the Automation tab shows, in one answer.
+async function automationState() {
+  const automation = await getAutomation();
+  const saved = await getSavedProfiles();
+  const run = await getPlanRun();
+  const { sources } = await planContext();
+  return {
+    ok: true,
+    plans: await getPlans(),
+    paused: automation.paused,
+    graceMinutes: automation.graceMinutes,
+    resumeCap: automation.resumeCap,
+    applyCap: automation.applyCap,
+    today: await usageToday(),
+    nextStart: await nextScheduledStart(),
+    running: planOn(run)
+      ? { planId: run.planId, planName: run.planName, index: run.index, pairs: run.pairs.length, startedAt: run.startedAt }
+      : null,
+    routing: {
+      US: Auto.routingFor(automation.routing, "US", saved),
+      EU: Auto.routingFor(automation.routing, "EU", saved)
+    },
+    sources,
+    profiles: Object.entries(saved)
+      .map(([name, p]) => ({ name, region: p.region === "EU" ? "EU" : "US" }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  };
+}
+
+// ---- the running plan ------------------------------------------------------
+
+// Mirrored in memory so every reader in this worker shares one object: a
+// field changed by one handler is seen by the next without a reload, and each
+// write persists that same object.
+let planRunCache; // undefined until read in this worker; null when none
+
+async function getPlanRun() {
+  if (planRunCache === undefined) {
+    const { planRun = null } = await chrome.storage.session.get("planRun");
+    if (planRunCache === undefined) planRunCache = planRun;
+  }
+  return planRunCache;
+}
+
+async function setPlanRun(run) {
+  planRunCache = run;
+  await chrome.storage.session.set({ planRun: run });
+}
+
+const planOn = (run) => run?.status === "running";
+const currentPair = (run) => (planOn(run) ? run.pairs[run.index] || null : null);
+const newRunId = () => `r_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+// The profile a job is checked, written and saved with: in a plan, the one its
+// step named or routing chose; otherwise the active profile. A saved profile
+// holds no API key — there is one key for every profile — so the active one's
+// goes with it. Null when the named profile has been deleted since.
+async function profileForJob(job) {
+  const active = await getProfile();
+  if (!job?.profileName) return active;
+  const saved = await getSavedProfiles();
+  if (!Object.hasOwn(saved, job.profileName)) return null;
+  return { ...withDefaults(saved[job.profileName]), apiKey: active.apiKey };
+}
+
+// What a job is applied with: its profile (profileForJob — the routed or named
+// one in a plan, else the active one), read into the details, preferences and
+// stored answers the answer engine uses. Null when that profile is gone.
+async function applicationProfile(job) {
+  const profile = await profileForJob(job);
+  if (!profile) return null;
+  return {
+    profileName: job?.profileName || null,
+    profile,
+    details: Applicant.detailsOf(profile),
+    preferences: Applicant.preferencesOf(profile),
+    answers: Applicant.parseAnswers(profile.storedAnswers).answers
+  };
+}
+
+// Which run, step and title found a card, and which profile it goes to.
+// Stamped once: a card put back after a Stop keeps what it was given.
+async function stampJob(job) {
+  const record = await getRecord();
+  if (!record || job.runId) return;
+  job.runId = record.id;
+  const run = await getPlanRun();
+  const pair = currentPair(run);
+  if (!pair) {
+    job.pair = 0;
+    return;
+  }
+  const step = run.plan.steps[pair.step];
+  job.pair = run.index;
+  job.step = pair.step;
+  job.apply = step.apply;
+  if (step.route) {
+    const routed = Auto.routeTitle(job.title, run.routing[SOURCES[step.source].region]);
+    job.profileName = routed.profile;
+    job.routeRule = routed.rule;
+  } else {
+    job.profileName = step.profile;
+  }
+}
+
+// In a plan the filter stops at the step's cap rather than at the list size.
+function acceptLimit() {
+  const pair = currentPair(planRunCache);
+  return pair ? planRunCache.plan.steps[pair.step].cap : MAX_STORED;
+}
+
+// What the board tab is told it has had accepted. A step's cap can be below
+// the tab's own limit, so a full step reads as the tab's limit and its harvest
+// ends.
+function feedAcceptedCount() {
+  const pair = currentPair(planRunCache);
+  if (!pair) return acceptedCount;
+  return acceptedCount >= planRunCache.plan.steps[pair.step].cap ? MAX_STORED : acceptedCount;
+}
+
+async function countAccepted(job) {
+  await note(job, "accepted");
+  const run = await getPlanRun();
+  if (!planOn(run) || job.runId !== run.recordId || job.step === undefined) return;
+  run.stepAccepted[job.step] = (run.stepAccepted[job.step] || 0) + 1;
+  await setPlanRun(run);
+}
+
+// The reason a scheduled start or Run now cannot begin, or null.
+async function busyReason() {
+  // A panel run that went quiet long ago is over, whether or not anything
+  // has been round to say so.
+  await settleAttended();
+  const run = await getPlanRun();
+  if (planOn(run)) return `the plan "${run.planName}" is running`;
+  const record = await getRecord();
+  if (record) return "a run started from the panel is still working";
+  if (draining || checking || queue.length || checkQueue.length) return "a run is still working through its jobs";
+  return null;
+}
+
+async function startPlan(planId, { slot = null, manual = false } = {}) {
+  const plan = (await getPlans()).find((p) => p.id === planId);
+  if (!plan) return { ok: false, error: "that plan no longer exists" };
+
+  const busy = await busyReason();
+  if (busy) return { ok: false, busy: true, error: `${busy} — one run at a time` };
+
+  // Profiles and routing can have changed since the plan was saved.
+  const ctx = await planContext();
+  const errors = Auto.validatePlan(plan, ctx);
+  if (errors.length) return { ok: false, errors, error: planErrorText(errors) };
+
+  // Routing as it is now, kept with the run so an edit mid-plan cannot send
+  // half a step one way and half the other.
+  const routing = {};
+  for (const step of plan.steps) {
+    const region = SOURCES[step.source].region;
+    routing[region] ??= Auto.routingFor(ctx.routing, region, ctx.profiles);
+  }
+
+  const pairs = Auto.planPairs(plan);
+  const record = await openRecord({
+    kind: "plan",
+    planId: plan.id,
+    planName: plan.name,
+    slot,
+    manual,
+    pairs: pairs.map((p) => {
+      const step = plan.steps[p.step];
+      return {
+        step: p.step + 1,
+        source: step.source,
+        board: SOURCES[step.source]?.name || step.source,
+        title: p.title,
+        profile: step.route ? "route by title" : step.profile
+      };
+    })
+  });
+
+  const run = {
+    recordId: record.id,
+    planId: plan.id,
+    planName: plan.name,
+    plan,
+    routing,
+    slot,
+    manual,
+    pairs,
+    index: -1,
+    harvested: false,
+    stepAccepted: {},
+    feedTabId: null,
+    lastFeedAt: Date.now(),
+    status: "running",
+    startedAt: Date.now()
+  };
+  await setPlanRun(run);
+  await markRunActive();
+  pumpPlan();
+  return { ok: true, recordId: record.id, pairs: pairs.length };
+}
+
+// Moves a plan on: closes a pair that is over and starts the next. Called
+// whenever something that can end a pair happens — the board's harvest
+// completing, either queue running dry, the watchdog's minute — and safe to
+// call at any of them: a pair still working is left alone, and two calls at
+// once run one after the other.
+let pumping = null;
+let pumpAgain = false;
+
+function pumpPlan() {
+  if (pumping) {
+    pumpAgain = true;
+    return pumping;
+  }
+  pumping = (async () => {
+    try {
+      do {
+        pumpAgain = false;
+        await pumpOnce();
+      } while (pumpAgain);
+    } catch (err) {
+      console.warn(`[bidbot] plan: ${err?.message || err}`);
+    } finally {
+      pumping = null;
+    }
+  })();
+  return pumping;
+}
+
+const queuesIdle = () => !checking && !draining && !queue.length && !checkQueue.length;
+
+async function ownedJobsOwed(recordId, pair) {
+  const { jobs = [] } = await chrome.storage.local.get("jobs");
+  return jobs.some((j) => j.runId === recordId && j.pair === pair && j.href && !j.detail);
+}
+
+async function pumpOnce() {
+  const run = await getPlanRun();
+  if (!planOn(run)) {
+    await settleAttended();
+    return;
+  }
+
+  if (run.index >= 0 && run.index < run.pairs.length) {
+    if (!queuesIdle()) return;
+    const idle = Date.now() - run.lastFeedAt >= PAIR_IDLE_MS;
+    if (!run.harvested && !idle) return;
+    if (await ownedJobsOwed(run.recordId, run.index)) return;
+    await notePair(run.index, {
+      endedAt: Date.now(),
+      ...(run.harvested ? {} : { note: "the board stopped reporting — ended after 10 minutes without word" })
+    });
+  }
+
+  // The next pair, past any whose step has already filled its cap.
+  let next = run.index + 1;
+  while (next < run.pairs.length) {
+    const step = run.plan.steps[run.pairs[next].step];
+    if ((run.stepAccepted[run.pairs[next].step] || 0) < step.cap) break;
+    await notePair(next, { skipped: `step cap of ${step.cap} new jobs reached` });
+    next++;
+  }
+
+  if (next >= run.pairs.length) {
+    // Its pairs are done; the plan ends once its applications are too.
+    if (await applier.owes(run.recordId)) {
+      if (!run.applying) {
+        run.applying = true;
+        run.index = run.pairs.length;
+        await setPlanRun(run);
+      }
+      return;
+    }
+    await finishPlan(run, "done");
+    return;
+  }
+
+  const pair = run.pairs[next];
+  const step = run.plan.steps[pair.step];
+  run.index = next;
+  run.harvested = false;
+  run.blocked = null;
+  run.lastFeedAt = Date.now();
+  run.feedTabId = null;
+  // The filter counts against this step's cap, across its titles.
+  acceptedCount = run.stepAccepted[pair.step] || 0;
+  await setPlanRun(run);
+  await notePair(next, { startedAt: Date.now() });
+
+  try {
+    const reply = await startFeed({
+      source: step.source,
+      searchTitle: pair.title,
+      autoScroll: true,
+      visitJobs: true,
+      saveJobs: true
+    });
+    run.feedTabId = reply.tabId ?? null;
+    await setPlanRun(run);
+  } catch (err) {
+    // A board that cannot be opened ends its pair, not the plan.
+    await notePair(next, { failed: `could not start: ${err?.message || err}`, endedAt: Date.now() });
+    run.harvested = true;
+    await setPlanRun(run);
+    pumpAgain = true;
+  }
+}
+
+async function finishPlan(run, outcome, reason = null) {
+  run.status = outcome;
+  await setPlanRun(null);
+  // The next run starts its own list count; the jobs listed stay.
+  acceptedCount = 0;
+  await closeRecord(outcome, reason);
+  if (queuesIdle()) await markRunDone();
+}
+
+// What a board's status says stands between it and its results: a bot check
+// or a sign-in wall (pagecheck.js), or Jobright's feed signed out with nothing
+// read.
+function blockedOf(status) {
+  if (status?.blocked?.kind) return status.blocked;
+  if (status?.harvestComplete && status.signedOut && !status.total) {
+    return { kind: "signin", why: "the board is signed out" };
+  }
+  return null;
+}
+
+const blockedText = (b) => `${b.kind === "signin" ? "sign-in required" : "bot check"} — ${b.why}`;
+
+// A board's FEED_STATUS: the harvest of the running pair has ended, the page
+// is blocked, or at least the board is still speaking.
+//
+// A blocked board ends its pair as "blocked" and the plan goes on: the stream
+// is stopped, nothing on the page is touched, and the tab stays open for the
+// person to pass the check. Jobs it found before the wall are still worked.
+async function onFeedStatus(status, sender) {
+  const tabId = sender?.tab?.id;
+  if (typeof tabId !== "number") return;
+  const blocked = blockedOf(status);
+  const run = await getPlanRun();
+  if (planOn(run)) {
+    if (tabId !== (feedTabId ?? run.feedTabId)) return;
+    run.lastFeedAt = Date.now();
+    if (blocked && !run.blocked) {
+      run.blocked = blocked;
+      run.harvested = true;
+      await notePair(run.index, { blocked: blockedText(blocked) });
+      chrome.tabs.sendMessage(tabId, { type: "STOP_STREAM" }).catch(() => {});
+    }
+    if (status?.harvestComplete) run.harvested = true;
+    await setPlanRun(run);
+    if (run.harvested) pumpPlan();
+    return;
+  }
+  const record = await getRecord();
+  if (record?.kind === "attended" && tabId === feedTabId) {
+    if (blocked && !record.pairs[0].blocked) {
+      record.pairs[0].blocked = blockedText(blocked);
+      record.harvested = true;
+    }
+    if (status?.harvestComplete) record.harvested = true;
+    await saveRecord();
+    if (record.harvested) pumpPlan();
+  }
+}
+
+// ---- a run started from the panel ------------------------------------------
+//
+// It gets a history entry too, with one pair. It is over once its board's
+// harvest is complete and both queues are empty — or, for a feed that never
+// ends its harvest (Jobright with Auto-scroll off), once nothing has happened
+// for PAIR_IDLE_MS — or at Stop.
+
+async function openAttendedRun({ source, searchTitle }) {
+  // A new Start closes whatever the last one left open.
+  if (await getRecord()) await closeRecord("done");
+  const profile = await getProfile();
+  await openRecord({
+    kind: "attended",
+    pairs: [{ step: null, source, board: sourceOf({ source }).name, title: searchTitle, profile: profile.applicant || "active profile" }]
+  });
+}
+
+async function settleAttended() {
+  const record = await getRecord();
+  if (record?.kind !== "attended" || !queuesIdle()) return;
+  const idle = Date.now() - (record.lastActivityAt || record.startedAt) >= PAIR_IDLE_MS;
+  if (!record.harvested && !idle) return;
+  if (await ownedJobsOwed(record.id, 0)) return;
+  await closeRecord("done");
+}
+
+// ---------------------------------------------------------------------------
+// Run history
+//
+// Every run — a plan's, scheduled or Run now, and one started from the panel —
+// keeps an entry: when it ran, and per (step, title) what it read, kept,
+// wrote, saved, held and failed, with the reasons. The open entry lives in
+// storage.session with the run it describes, and moves to the history list in
+// storage.local when the run ends. Counts are kept in memory and written at
+// most once a second; a worker taken in between loses a second of counting,
+// not the run.
+// ---------------------------------------------------------------------------
+
+let recordCache; // undefined until read; null when no run is open
+let recordTimer = null;
+
+async function getRecord() {
+  if (recordCache === undefined) {
+    const { runRecord = null } = await chrome.storage.session.get("runRecord");
+    if (recordCache === undefined) recordCache = runRecord;
+  }
+  return recordCache;
+}
+
+function saveRecord() {
+  if (recordTimer) return Promise.resolve();
+  return new Promise((resolve) => {
+    recordTimer = setTimeout(async () => {
+      recordTimer = null;
+      await chrome.storage.session.set({ runRecord: recordCache ?? null });
+      resolve();
+    }, 1000);
+  });
+}
+
+async function flushRecord() {
+  if (recordTimer) {
+    clearTimeout(recordTimer);
+    recordTimer = null;
+  }
+  await chrome.storage.session.set({ runRecord: recordCache ?? null });
+}
+
+const PAIR_COUNTS = Auto.RUN_COUNTS;
+const MAX_REASONS = 50;
+
+async function openRecord({ kind, planId = null, planName = null, slot = null, manual = false, pairs }) {
+  recordCache = {
+    id: newRunId(),
+    kind,
+    planId,
+    planName,
+    slot,
+    manual,
+    startedAt: Date.now(),
+    endedAt: null,
+    outcome: "running",
+    reason: null,
+    lastActivityAt: Date.now(),
+    harvested: false,
+    tokens: emptyTokens(),
+    // Applicants whose daily resume cap was reached during the run.
+    capReached: [],
+    // Saved jobs by the host they apply on: { host: n }.
+    applyHosts: {},
+    // Each application's latest outcome: [{ id, title, company, host, outcome, reason }].
+    applications: [],
+    // Applicants whose daily application cap was reached during the run.
+    applyCapReached: [],
+    pairs: pairs.map((p) => ({
+      ...p,
+      ...Object.fromEntries(PAIR_COUNTS.map((k) => [k, 0])),
+      tokens: emptyTokens(),
+      startedAt: null,
+      endedAt: null,
+      skipped: null,
+      blocked: null,
+      note: null,
+      reasons: [],
+      profiles: {},
+      applyHosts: {}
+    }))
+  };
+  await flushRecord();
+  return recordCache;
+}
+
+// Counts one thing against the pair a job belongs to, with its reason.
+async function note(job, field, reason = null) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  const pair = record.pairs[job.pair];
+  if (!pair) return;
+  pair[field] = (pair[field] || 0) + 1;
+  if (field === "accepted" && job.profileName) pair.profiles[job.profileName] = (pair.profiles[job.profileName] || 0) + 1;
+  if (reason && pair.reasons.length < MAX_REASONS) {
+    pair.reasons.push({ kind: field, title: job.title || null, company: job.company || null, reason: String(reason) });
+  }
+  record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+// A saved job, counted under the host it applies on: the order adapters are
+// written in comes from these counts.
+async function noteApplyHost(job, apply) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  const host = apply?.host || Auto.hostOf(job.href) || "unknown";
+  record.applyHosts ??= {};
+  record.applyHosts[host] = (record.applyHosts[host] || 0) + 1;
+  const pair = record.pairs[job.pair];
+  if (pair) {
+    pair.applyHosts ??= {};
+    pair.applyHosts[host] = (pair.applyHosts[host] || 0) + 1;
+  }
+  await saveRecord();
+}
+
+// An application's outcome, kept in the run's entry under its job: the
+// entry lists each one, and its notification counts them.
+async function noteApplication(job, outcome, reason = null) {
+  const record = await getRecord();
+  if (!record || !job?.runId || job.runId !== record.id) return;
+  record.applications ??= [];
+  const entry = {
+    id: job.id,
+    title: job.title || null,
+    company: job.company || null,
+    host: job.host || Auto.hostOf(job.href) || null,
+    pair: job.pair ?? null,
+    outcome,
+    reason: reason ? String(reason).slice(0, 300) : null
+  };
+  const i = record.applications.findIndex((a) => a.id === job.id);
+  if (i === -1) record.applications.push(entry);
+  else record.applications[i] = entry;
+  record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+async function noteApplyCap(job, cap) {
+  const record = await getRecord();
+  if (!record || !job?.runId || job.runId !== record.id) return;
+  record.applyCapReached ??= [];
+  const applicant = job.applicant || "(no applicant)";
+  if (!record.applyCapReached.some((c) => c.applicant === applicant)) {
+    record.applyCapReached.push({ applicant, cap, at: Date.now() });
+    await saveRecord();
+  }
+}
+
+// One answer's tokens, against the run and the job's pair.
+async function noteTokens(job, t) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  addTokens(record.tokens, t);
+  const pair = record.pairs[job.pair];
+  if (pair) addTokens((pair.tokens ??= emptyTokens()), t);
+  await saveRecord();
+}
+
+// A job not written because its applicant's cap was reached. The run says so
+// once per applicant; the pair counts every job it held back.
+async function noteCapped(job, resume) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  record.capReached ??= [];
+  if (!record.capReached.some((c) => c.applicant === resume.applicant)) {
+    record.capReached.push({ applicant: resume.applicant, cap: resume.cap, at: Date.now(), pair: job.pair ?? 0 });
+  }
+  await note(job, "capped");
+}
+
+// A card the running pair's board found.
+async function noteCard() {
+  const record = await getRecord();
+  if (!record) return;
+  const run = await getPlanRun();
+  const pair = record.pairs[planOn(run) ? run.index : 0];
+  if (!pair) return;
+  pair.cards++;
+  record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+async function notePair(index, patch) {
+  const record = await getRecord();
+  const pair = record?.pairs[index];
+  if (!pair) return;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "failed") {
+      pair.failed++;
+      pair.reasons.push({ kind: "failed", title: null, company: null, reason: v });
+    } else {
+      pair[k] = v;
+    }
+  }
+  await flushRecord();
+}
+
+async function closeRecord(outcome, reason = null) {
+  const record = await getRecord();
+  if (!record) return null;
+  record.outcome = outcome;
+  record.reason = reason;
+  record.endedAt = Date.now();
+  for (const pair of record.pairs) if (pair.startedAt && !pair.endedAt) pair.endedAt = record.endedAt;
+  recordCache = null;
+  await flushRecord();
+  await addHistory(record);
+  broadcast({ type: "RUN_ENDED", record });
+  return record;
+}
+
+// An entry for a run that never started — a slot skipped or missed.
+async function addHistoryEntry({ planId, planName, slot, outcome, reason }) {
+  await addHistory({
+    id: newRunId(),
+    kind: "plan",
+    planId,
+    planName,
+    slot,
+    manual: false,
+    startedAt: Date.now(),
+    endedAt: Date.now(),
+    outcome,
+    reason,
+    tokens: { prompt: 0, completion: 0, total: 0 },
+    pairs: []
+  });
+}
+
+let historyQueue = Promise.resolve();
+
+// Every entry is kept here (the last 60), sent on to the collector for the
+// dashboard, and — for a plan's run, skip or miss — announced.
+function addHistory(entry) {
+  historyQueue = historyQueue.then(async () => {
+    const { history = [] } = await chrome.storage.local.get("history");
+    history.unshift(entry);
+    await chrome.storage.local.set({ history: history.slice(0, MAX_HISTORY) });
+  }, () => {});
+  return historyQueue.then(async () => {
+    if (entry.kind === "plan") await notifyRun(entry);
+    await queueRun(entry);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// History to the dashboard
+//
+// Each entry is POSTed to the collector's /api/runs. One that cannot be sent —
+// the backend is down — waits in an outbox and goes with the next entry that
+// can, oldest first. The outbox keeps the newest 100.
+// ---------------------------------------------------------------------------
+
+const MAX_OUTBOX = 100;
+let outboxChain = Promise.resolve();
+
+function queueRun(entry) {
+  outboxChain = outboxChain.then(async () => {
+    const { runOutbox = [] } = await chrome.storage.local.get("runOutbox");
+    runOutbox.push(entry);
+    await chrome.storage.local.set({ runOutbox: runOutbox.slice(-MAX_OUTBOX) });
+    await sendOutbox();
+  }).catch((err) => console.warn("[jobright] run history outbox:", err?.message || err));
+  return outboxChain;
+}
+
+async function sendOutbox() {
+  const { runOutbox = [] } = await chrome.storage.local.get("runOutbox");
+  let sent = 0;
+  for (const entry of runOutbox) {
+    try {
+      const { res } = await postJson(RUNS_ENDPOINT, { entry });
+      if (!res.ok) break;
+    } catch {
+      break; // not running: the rest wait for a later run
+    }
+    sent++;
+  }
+  if (sent) {
+    const { runOutbox: now = [] } = await chrome.storage.local.get("runOutbox");
+    await chrome.storage.local.set({ runOutbox: now.slice(sent) });
+  }
+  return sent;
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+//
+// A plan's run, skip or miss ends with one line: "Morning EU: 31 saved, 4
+// held, Hipo and eJobs blocked". Clicking it opens the panel on that entry.
+// ---------------------------------------------------------------------------
+
+const NOTIFY_ICON = "icons/bidbot-128.png";
+const RUN_NOTIFICATION = "run:";
+
+async function notifyRun(entry) {
+  try {
+    await chrome.notifications.create(`${RUN_NOTIFICATION}${entry.id}`, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL(NOTIFY_ICON),
+      title: "BidBot",
+      message: Auto.runSummary(entry, (key) => SOURCES[key]?.name || key),
+      priority: 0
+    });
+  } catch (err) {
+    console.warn("[jobright] could not show the run notification:", err?.message || err);
+  }
+}
+
+// The panel asks for this when it opens, and is told at once if it is open.
+async function showRun(id) {
+  await chrome.storage.session.set({ showRun: id });
+  broadcast({ type: "SHOW_RUN", id });
+  try {
+    const win = await chrome.windows.getLastFocused();
+    await chrome.sidePanel.open({ windowId: win.id });
+  } catch {
+    // No side panel to open from here: the panel's page in a tab instead.
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`sidepanel.html#run=${encodeURIComponent(id)}`) });
+  }
+}
+
+// The Job bid pane, for an applying notification: a sign-in to make, a site
+// the breaker switched to supervised.
+async function showApplying() {
+  await chrome.storage.session.set({ showPane: "bid" });
+  broadcast({ type: "SHOW_PANE", pane: "bid" });
+  try {
+    const win = await chrome.windows.getLastFocused();
+    await chrome.sidePanel.open({ windowId: win.id });
+  } catch {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("sidepanel.html#pane=bid") });
+  }
+}
+
+chrome.notifications?.onClicked.addListener((notificationId) => {
+  if (notificationId.startsWith("apply-")) {
+    showApplying();
+    chrome.notifications.clear(notificationId).catch(() => {});
+    return;
+  }
+  if (!notificationId.startsWith(RUN_NOTIFICATION)) return;
+  showRun(notificationId.slice(RUN_NOTIFICATION.length));
+  chrome.notifications.clear(notificationId).catch(() => {});
+});
+
+// ---------------------------------------------------------------------------
+// Schedule
+//
+// One alarm, for the next slot of any enabled plan. When it fires — or when a
+// worker starts, which is how a browser that was closed at slot time finds out
+// — every slot due since each plan's last is decided: the latest still inside
+// the grace window starts (or is skipped if a run is active), and the rest are
+// recorded as missed. Each plan's marker then moves to now, so a slot is dealt
+// with exactly once.
+// ---------------------------------------------------------------------------
+
+async function setScheduleMark(planId, at) {
+  const { scheduleMarks = {} } = await chrome.storage.local.get("scheduleMarks");
+  scheduleMarks[planId] = at;
+  await chrome.storage.local.set({ scheduleMarks });
+}
+
+// The next slot of any enabled plan — shown in the panel whether or not the
+// alarm for it may be set yet.
+async function nextScheduledStart(now = Date.now()) {
+  const automation = await getAutomation();
+  if (automation.paused) return null;
+  return Auto.nextStart(await getPlans(), now);
+}
+
+// Armed while paused too: a slot that comes during a pause is then recorded
+// as skipped at its time, rather than taken for missed — or run late — once
+// the pause is lifted.
+async function armSchedule() {
+  await chrome.alarms.clear(PLAN_ALARM);
+  const next = Auto.nextStart(await getPlans(), Date.now());
+  if (next) await chrome.alarms.create(PLAN_ALARM, { when: next.at });
+  return next;
+}
+
+let checkingSchedule = null;
+
+function checkSchedule(now = Date.now()) {
+  checkingSchedule ??= decideSlots(now).finally(() => {
+    checkingSchedule = null;
+  });
+  return checkingSchedule;
+}
+
+async function decideSlots(now) {
+  const automation = await getAutomation();
+  const plans = await getPlans();
+  const { scheduleMarks = {} } = await chrome.storage.local.get("scheduleMarks");
+  const started = [];
+
+  for (const plan of plans) {
+    if (!plan.enabled) continue;
+    const last = scheduleMarks[plan.id] ?? now;
+    const { run, missed } = Auto.dueSlots(plan, last, now, automation.graceMinutes);
+    scheduleMarks[plan.id] = now;
+    await chrome.storage.local.set({ scheduleMarks });
+
+    for (const slot of missed) {
+      await addHistoryEntry({
+        planId: plan.id,
+        planName: plan.name,
+        slot,
+        outcome: "missed",
+        reason: `Chrome was closed or asleep for more than ${automation.graceMinutes} minutes after the slot`
+      });
+    }
+    if (run === null) continue;
+
+    if (automation.paused) {
+      await addHistoryEntry({ planId: plan.id, planName: plan.name, slot: run, outcome: "skipped", reason: "automation is paused" });
+      continue;
+    }
+    const result = await startPlan(plan.id, { slot: run });
+    if (result.ok) started.push(plan.id);
+    else {
+      await addHistoryEntry({
+        planId: plan.id,
+        planName: plan.name,
+        slot: run,
+        outcome: "skipped",
+        reason: result.busy ? "a run was active" : result.error
+      });
+    }
+  }
+  await armSchedule();
+  return started;
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === PLAN_ALARM) checkSchedule();
+});
+
+// Every worker start checks too: a slot that passed while Chrome was closed
+// or the worker was down is run or recorded missed, and the alarm — which a
+// browser restart may not keep — is set again.
+checkSchedule();
+
+// ---------------------------------------------------------------------------
+// Starting a board
+//
+// The panel's Start and each (step, title) of a plan are the same action: open
+// the board on its search, start the stream, and let the filter and the visit
+// queue take what it finds. One path, so a plan gets every safety an attended
+// run has — the region rule, the duplicate filter, the limits, the watchdog.
+// ---------------------------------------------------------------------------
+
+async function startFeed(options) {
+  const sourceKey = options.source || "jobright";
+  const baseSource = SOURCES[sourceKey];
+  // Only overridden for the boards with a search url (sourceUrl returns
+  // null for Jobright), so `source === SOURCES.jobright` downstream in
+  // openFeedTab still holds and that tab is never force-navigated.
+  const builtUrl = sourceUrl(sourceKey, options.searchTitle);
+  const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;
+
+  visitEnabled = options.visitJobs !== false;
+  saveEnabled = options.saveJobs !== false;
+  beginRun();
+  // From here the run outlives this worker: if Chrome takes the worker
+  // mid-job, the alarm wakes a new one and it picks the list back up.
+  await markRunActive();
+
+  const tabId = await openFeedTab(source);
+  const reply = await tell(tabId, { type: "START_STREAM", options }, source.script);
+
+  // Anything left over from a previous Stop resumes now.
+  tellFeed({ type: "ACCEPTED", count: feedAcceptedCount() });
+  drainChecks();
+  if (visitEnabled) drain();
+
+  return { ok: true, tabId, visitEnabled, saveEnabled, endpoint: SAVE_ENDPOINT, ...reply };
 }
 
 // ---------------------------------------------------------------------------
@@ -2111,35 +4099,40 @@ async function handle(msg) {
     // Opening the URL and starting the stream are one action, so the panel
     // only has to say "start".
     case "START": {
+      // A plan drives the board tab and the queues itself; a Start in the
+      // middle of one would take its tab from under it.
+      const plan = await getPlanRun();
+      if (plan?.status === "running") {
+        return { ok: false, error: `the plan "${plan.planName}" is running — Stop it first` };
+      }
+
       // Only boards with a content script can be fetched from. The panel
       // keeps Start off for the others; this is the same rule where the work
       // happens.
       const sourceKey = msg.options?.source || "jobright";
       const baseSource = SOURCES[sourceKey];
-      if (!baseSource) return { ok: false, error: `${sourceKey} is not supported yet — only Jobright, Dice and Glassdoor` };
+      if (!baseSource) {
+        const names = Object.values(SOURCES).map((s) => s.name).join(", ");
+        return { ok: false, error: `${sourceKey} is not supported yet — only ${names}` };
+      }
 
-      // Only overridden for Dice/Glassdoor (sourceUrl returns null for
-      // Jobright), so `source === SOURCES.jobright` downstream in
-      // openFeedTab still holds and that tab is never force-navigated.
-      const builtUrl = sourceUrl(sourceKey, msg.options?.searchTitle);
-      const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;
+      // A profile bids only on its own region's boards: its prompt, master
+      // resume and country are written for those employers. Checked before
+      // anything is opened or any run state is touched.
+      const profileRegion = (await getProfile()).region;
+      if (baseSource.region !== profileRegion) {
+        return {
+          ok: false,
+          regionMismatch: true,
+          error:
+            `${baseSource.name} is a ${REGION_NAMES[baseSource.region]} board, but the active profile bids on ` +
+            `${REGION_NAMES[profileRegion]} jobs — load ${baseSource.region === "EU" ? "an EU" : "a US"} profile, ` +
+            "or change Region, in Settings → Profile"
+        };
+      }
 
-      visitEnabled = msg.options?.visitJobs !== false;
-      saveEnabled = msg.options?.saveJobs !== false;
-      beginRun();
-      // From here the run outlives this worker: if Chrome takes the worker
-      // mid-job, the alarm wakes a new one and it picks the list back up.
-      await markRunActive();
-
-      const tabId = await openFeedTab(source);
-      const reply = await tell(tabId, { type: "START_STREAM", options: msg.options }, source.script);
-
-      // Anything left over from a previous Stop resumes now.
-      tellFeed({ type: "ACCEPTED", count: acceptedCount });
-      drainChecks();
-      if (visitEnabled) drain();
-
-      return { ok: true, tabId, visitEnabled, saveEnabled, endpoint: SAVE_ENDPOINT, ...reply };
+      await openAttendedRun({ source: sourceKey, searchTitle: msg.options?.searchTitle || "" });
+      return startFeed({ ...msg.options, source: sourceKey });
     }
 
     // Everything in flight, at once: the feed tab's observer and scroll
@@ -2151,6 +4144,12 @@ async function handle(msg) {
       abortRun();
       // Stop means stop: the watchdog must not quietly start it again.
       await markRunDone();
+
+      // A plan ends here: the pair running stops as an attended run would,
+      // and the pairs after it are not started.
+      const plan = await getPlanRun();
+      if (planOn(plan)) await finishPlan(plan, "stopped", STOPPED);
+      else if (await getRecord()) await closeRecord("stopped", STOPPED);
 
       // Every board's list tab, in case more than one is open.
       const stopped = await Promise.all(
@@ -2173,8 +4172,23 @@ async function handle(msg) {
       return {
         ok: true,
         profile: await getProfile(),
-        styles: listCustomStyles(await getCustomStyles())
+        styles: listCustomStyles(await getCustomStyles()),
+        profiles: profileLists(await getSavedProfiles())
       };
+
+    case "LIST_PROFILES":
+      return { ok: true, profiles: profileLists(await getSavedProfiles()) };
+
+    // The fields only: the panel fills its form with them and leaves the
+    // change for Save (or Revert) to settle.
+    case "LOAD_PROFILE":
+      return { ok: true, name: msg.name, fields: await loadNamedProfile(msg.name, !!msg.template) };
+
+    case "SAVE_PROFILE_AS":
+      return { ok: true, ...(await saveProfileAs(msg.name, msg.profile)) };
+
+    case "DELETE_PROFILE":
+      return { ok: true, ...(await deleteSavedProfile(msg.name)) };
 
     case "ADD_STYLE":
       return { ok: true, ...(await addCustomStyle(msg.name, msg.file, msg.html)) };
@@ -2184,6 +4198,21 @@ async function handle(msg) {
 
     case "SET_PROFILE":
       return { ok: true, profile: await setProfile(msg.patch) };
+
+    // The four seed questions, answered or skipped: asked once per profile.
+    case "SEED_APPLY":
+      return { ok: true, profile: await setProfile(Applicant.seedPatch(await getProfile(), msg.answers || {})) };
+
+    // Who a collected job would be applied as, and with what.
+    case "APPLICATION_PROFILE": {
+      const { jobs = [] } = await chrome.storage.local.get("jobs");
+      const job = jobs.find((j) => j.key === msg.key);
+      if (!job) return { ok: false, error: "no such job in the list" };
+      const app = await applicationProfile(job);
+      if (!app) return { ok: false, error: `the profile "${job.profileName}" this job was routed to is no longer saved` };
+      const { profile, ...rest } = app;
+      return { ok: true, ...rest, applicant: profile.applicant };
+    }
 
     case "TEST_CONNECTION":
       return await testConnection(msg.apiKey, msg.model);
@@ -2198,6 +4227,38 @@ async function handle(msg) {
       saveEnabled = !!msg.enabled;
       return { ok: true, saveEnabled };
 
+    case "LIST_PLANS":
+      return { ok: true, plans: await getPlans() };
+
+    case "SAVE_PLAN":
+      return savePlan(msg.plan);
+
+    case "DELETE_PLAN":
+      return deletePlan(msg.id);
+
+    // Run now: the plan from its first step, under the same one-run rule as a
+    // scheduled start.
+    case "RUN_PLAN":
+      return startPlan(msg.id, { manual: true });
+
+    case "GET_AUTOMATION":
+      return automationState();
+
+    case "SET_AUTOMATION":
+      await setAutomation(pickAutomation(msg.patch));
+      return automationState();
+
+    case "SAVE_ROUTING":
+      return saveRouting(msg.region, msg.routing);
+
+    case "GET_HISTORY": {
+      const { history = [], runOutbox = [] } = await chrome.storage.local.get(["history", "runOutbox"]);
+      // The entry a clicked notification asked for, handed over once.
+      const { showRun: focus = null } = await chrome.storage.session.get("showRun");
+      if (focus && msg.take) await chrome.storage.session.remove("showRun");
+      return { ok: true, history, current: await getRecord(), focus, unsent: runOutbox.length };
+    }
+
     // Manual mode's Generate. Runs the generate-and-save pass on typed input
     // and answers with both outcomes; it never throws, so the panel always has
     // something to report against the job.
@@ -2205,16 +4266,22 @@ async function handle(msg) {
       return generateManual(msg.job);
 
     case "CLEAR": {
+      // Clearing would empty the queues a plan is working through.
+      const plan = await getPlanRun();
+      if (planOn(plan)) return { ok: false, error: `the plan "${plan.planName}" is running — Stop it first` };
+      if (await getRecord()) await closeRecord("stopped", "cleared");
       await markRunDone();
       queue.length = 0;
       queued.clear();
       checkQueue.length = 0;
       checked.clear();
+      claimed.clear();
       acceptedCount = 0;
       tellFeed({ type: "ACCEPTED", count: 0 });
       visitedCount = 0;
       savedCount = 0;
       skippedCount = 0;
+      notRemoteCount = 0;
       generatedCount = 0;
       await clearJobs();
 
@@ -2227,20 +4294,128 @@ async function handle(msg) {
       return { ok: true };
     }
 
+    // ---- the application queue (the Job bid pane) ----
+    case "APPLY_STATE":
+      return { ok: true, ...(await applier.snapshot()), today: await usageToday(), saved: await savedForApplying() };
+
+    // Apply by hand: a saved job from the list, on the same queue.
+    case "APPLY_JOB": {
+      const { jobs = [] } = await chrome.storage.local.get("jobs");
+      const job = jobs.find((j) => j.key === msg.key);
+      if (!job) return { ok: false, error: "no such job in the list" };
+      if (!job.detail?.save?.ok) return { ok: false, error: "the job has not been saved" };
+      const profile = await profileForJob(job);
+      return applier.enqueue(job, job.detail, { manual: true, applicant: profile?.applicant || "" });
+    }
+
+    case "APPLY_CONTINUE":
+      return applier.proceed(msg.id, { answers: msg.answers || [], remember: msg.remember !== false });
+
+    case "APPLY_APPROVE":
+      return applier.approve(msg.id);
+
+    case "APPLY_MARK":
+      return applier.markApplied(msg.id);
+
+    case "APPLY_DISMISS":
+      return applier.dismiss(msg.id);
+
+    case "APPLY_OPEN":
+      return applier.openJob(msg.id);
+
+    case "APPLY_SITE_MODE":
+      return applier.setSiteMode(msg.host, msg.mode);
+
     default:
       return { ok: false, error: `unknown message type: ${msg?.type}` };
   }
 }
+
+// Saved jobs in the list the Job bid pane can apply to by hand.
+async function savedForApplying() {
+  const { jobs = [] } = await chrome.storage.local.get("jobs");
+  return jobs
+    .filter((j) => j.detail?.save?.ok && j.detail.save.id)
+    .map((j) => ({
+      key: j.key,
+      title: j.title,
+      company: j.company,
+      href: j.href,
+      recordId: j.detail.save.id,
+      host: j.detail.apply?.host || Auto.hostOf(j.href),
+      kind: j.detail.apply?.kind || null
+    }));
+}
+
+// ---------------------------------------------------------------------------
+// The application queue (applying.js), with what it needs from here.
+// ---------------------------------------------------------------------------
+
+// An answer the person typed in Needs you, kept as a stored answer on the
+// profile the job was applied with.
+async function storeAnswer(profileName, question, answer) {
+  if (profileName) {
+    const saved = await getSavedProfiles();
+    if (Object.hasOwn(saved, profileName)) {
+      saved[profileName] = { ...saved[profileName], storedAnswers: Applicant.addAnswer(saved[profileName].storedAnswers || "", question, answer) };
+      await chrome.storage.local.set({ savedProfiles: saved });
+      return;
+    }
+  }
+  const active = await getProfile();
+  await chrome.storage.local.set({ profile: { ...active, storedAnswers: Applicant.addAnswer(active.storedAnswers || "", question, answer) } });
+}
+
+async function notifyApplying(id, message) {
+  try {
+    await chrome.notifications.create(id, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL(NOTIFY_ICON),
+      title: "BidBot",
+      message,
+      priority: 1
+    });
+  } catch (err) {
+    console.warn("[jobright] could not show the applying notification:", err?.message || err);
+  }
+}
+
+const applier = Applying.createApplier({
+  apiBase: API_BASE,
+  broadcast,
+  holdWorker,
+  notify: notifyApplying,
+  applicationProfile,
+  storeAnswer,
+  generateAnswer,
+  applyCap: async () => (await getAutomation()).applyCap,
+  applicationsToday,
+  countApplication,
+  noteApplication,
+  noteApplyCap,
+  pumpPlan: () => pumpPlan(),
+  log: (...a) => console.log("[jobright] apply:", ...a)
+});
+
+// What the last worker left: jobs mid-fill start again; a job whose submit
+// was pressed is never pressed again.
+applier.resume().catch((err) => console.warn("[jobright] apply: could not resume:", err?.message || err));
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "JOB_FOUND") {
     // A card the feed found is a candidate, not yet a caught item. The
     // collector is asked about it first; only what it does not already have
     // gets stored, shown, and queued for the real work.
-    if (sender.tab) enqueueCheck(msg.job);
+    if (sender.tab) {
+      noteCard();
+      enqueueCheck(msg.job);
+    }
     return false;
   }
-  if (msg?.type === "FEED_STATUS") return false;
+  if (msg?.type === "FEED_STATUS") {
+    onFeedStatus(msg.status, sender);
+    return false;
+  }
 
   (async () => {
     let reply;

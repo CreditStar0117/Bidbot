@@ -1,0 +1,72 @@
+{{FULL_NAME}}
+Senior Software Engineer
+Bucharest, Romania | {{EMAIL}} | {{PHONE}} | {{LINKEDIN_URL}}
+
+WORK EXPERIENCE
+
+Senior Software Engineer | eSolutions.tech | Bucharest, Romania | Mar 2020 - Present
+Full-time. eSolutions.tech is an IT services and IT consulting company working with enterprise clients across software engineering, cloud, digital transformation, data and business technology solutions.
+- IoT platform: development, maintenance and operational responsibilities (Google Cloud, Kubernetes, Kotlin, Spring, Kafka, Elasticsearch, PostgreSQL, TimescaleDB, MQTT, REST).
+- Time-series forecasting: AI/ML project (Python, Flask, Apache Spark, third-party frameworks and APIs).
+- Object detection and object counting: AI/ML project (Python, Flask, computer vision, third-party frameworks and APIs).
+
+Big Data Engineer | Deloitte | Bucharest, Romania | May 2019 - Feb 2020
+Full-time. Deloitte is a multinational professional services and consulting organization.
+- Data engineer on a data analytics programme and a data migration framework in programmatic adtech, processing terabytes of spatial and audience data with a privacy-first approach.
+- Built and deployed large-scale pipelines on AWS (S3, Glue, Athena, Lambda, Redshift), DynamoDB and the boto3 SDK, with Apache Spark, Spark SQL, Python, Kafka and SQL/NoSQL databases, with live monitoring and full lifecycle ownership.
+- Programming languages: Python, SQL. Frameworks: Apache Spark, Spark SQL.
+- Other tools: Apache Zeppelin, AWS CodeCommit, Jenkins, MySQL Workbench.
+
+Software Engineer | ALTEN Romania | Bucharest, Romania | Mar 2018 - May 2019
+Full-time. ALTEN Romania is part of the ALTEN Group, a global engineering and technology consulting network that delivers software engineering, embedded systems, digital transformation, data solutions and IT services to enterprise clients in automotive, telecommunications, banking, aeronautics, energy and life sciences.
+- Assigned to work in Ericsson Romania on the Smart Meter Implementation Programme.
+- Part of the software development and maintenance team.
+- Worked with Python 3, MongoDB and third-party APIs.
+- Developed Python REST APIs using Flask.
+
+Software Engineer | Bigstep | Bucharest, Romania | May 2014 - Feb 2018
+Full-time. Bigstep is an IT and technology company. Worked on Bigstep Full Metal Cloud, infrastructure as a service purpose-built for big data. Programming languages: PHP, JavaScript and Java. Knowledge of big data concepts and technologies.
+- Software provisioning automation on bare-metal servers using Ansible.
+- Integrated an HTML5 console (RDP, SSH) into the Full Metal Cloud service, giving access to a server's console from the web browser (Java, Maven, Tomcat, JavaScript).
+- JSON-RPC API SDK development: architecture and programming (PHP, JavaScript).
+- Container as a Service: Docker and Kubernetes (Ansible, PHP, JavaScript).
+- Integrated and maintained distributed software systems within Full Metal Cloud, such as Elasticsearch, Cloudera, StreamSets and Apache Spark (Ansible, PHP, JavaScript).
+- Developed a versioning system for all automated software provisioning (software APIs, PHP, JavaScript).
+- Developed and maintained internal development tools (Vagrant, Ansible, Git, VirtualBox, VMware, CentOS).
+
+Junior Software Developer | Info World | Bucharest, Romania | Jul 2013 - Sep 2013
+Part-time. Info World is a Romanian IT and software development company specializing in healthcare technology.
+- Developed applications using C# and XAML for an integrated software solution in the health sector.
+
+EDUCATION
+
+Bachelor's degree, Faculty of Automatic Control and Computer Science | University POLITEHNICA of Bucharest | Bucharest, Romania | 2015
+Activities and societies: BEST Bucuresti
+
+Baccalaureate Diploma, Mathematics and Computer Science, English - bilingual | Colegiul Național „Sf. Sava” București | Bucharest, Romania | 2010
+
+CERTIFICATIONS
+
+Machine Learning | Coursera | Issued Nov 2020 | Credential ID 8JXRS724J9LV
+Java Fundamentals - Certificate of course completion | Telecom Academy Bucuresti | Issued Jun 2013
+Certificate in Advanced English | Cambridge University | Issued Jun 2009
+
+LANGUAGES
+
+English: advanced (Cambridge Certificate in Advanced English; bilingual English baccalaureate)
+Romanian: native
+
+PROJECT (background only; the resume has no projects section)
+
+Python web application: career opportunities management system, University POLITEHNICA of Bucharest.
+A web application that simplifies hiring for both employers and candidates, acting as an intermediary between supply and demand on the labour market. It consists of servers with different purposes and a MySQL database, and works over HTTP requests. Its main operations are adding, editing, deleting and filtering objects in the database; the content shown depends on the user profile, employer or candidate.
+
+SKILLS
+
+Programming Languages: Python, PHP, Java, SQL
+Databases: MySQL, MongoDB, AWS Redshift
+Big Data Technologies: Apache Spark, AWS Glue
+Cloud & Infrastructure: AWS S3, Cloud Computing, Linux, CentOS, Docker, Virtualization
+DevOps & Automation: Ansible, Vagrant, Git, DevOps
+Software Development: Object-Oriented Programming (OOP), Web Applications
+Project & Team Management: Project Management, JIRA, Teamwork

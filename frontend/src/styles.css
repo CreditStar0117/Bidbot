@@ -240,7 +240,39 @@ code, .mono { font-family: var(--mono); font-size: 0.95em; }
 .queue-title { font-weight: 600; }
 .queue-company { color: var(--text-2); font-size: 13px; }
 .queue-url { font-size: 12px; font-family: var(--mono); word-break: break-all; }
+.queue-held { margin-top: 6px; }
+.queue-reasons { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-2); }
 .queue-actions { display: flex; gap: 8px; flex: none; }
+
+/* Runs: one row per run, opening to its steps. */
+.runs-list { list-style: none; margin: 0; padding: 0; }
+.runs-list > li { border-top: 1px solid var(--grid); }
+.runs-row {
+  display: grid;
+  grid-template-columns: 150px minmax(120px, 220px) auto 1fr;
+  gap: 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.runs-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.runs-when { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.runs-name { font-weight: 600; }
+.runs-outcome { padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); color: var(--text-2); }
+.runs-outcome.done { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, var(--line)); }
+.runs-outcome.stopped, .runs-outcome.skipped, .runs-outcome.missed { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.runs-line { color: var(--text-2); font-size: 12.5px; }
+.runs-body { padding: 0 4px 12px; }
+.table-wrap.runs-steps { height: auto; max-height: none; }
+.runs-notes { min-width: 220px; font-size: 12px; }
+.runs-flag { color: var(--bad); }
+.runs-reason { color: var(--muted); }
 
 .note { margin: 4px 0 10px; font-size: 12.5px; }
 .note.critical { color: var(--bad); }

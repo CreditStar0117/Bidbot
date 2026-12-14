@@ -56,6 +56,39 @@ export const APPLY_STATUSES = ['none', 'applied', 'cancelled'];
  * never move together: a row can be filed and not sent, or sent and later
  * rejected.
  */
+/**
+ * The form of a company name the duplicate rule compares on.
+ *
+ * The same employer does not come back byte-identical from one board to the
+ * next: "Availity" and "Availity, LLC", "Yudrio, Inc." and "Yudrio", "The Home
+ * Depot" and "Home Depot". Only what never tells two employers apart goes -- a
+ * legal form at the very end, a leading "The", a trailing "(DSS)", accents,
+ * punctuation. Anything else stays, so a name kept apart on purpose
+ * ("Pyramid Consulting1") is still its own company.
+ *
+ * jobright-monitor/background.js carries the same function, for telling cards
+ * in one run apart before any of them has reached this table. Keep them equal.
+ */
+const LEGAL_FORM = /[\s,.]+(inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|ag|sa|bv|pty|pvt|private|lp|llp)\.?$/;
+
+export function companyKey(name) {
+  const plain = String(name || '')
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .trim();
+  let core = plain
+    .replace(/\s*\([^)]*\)$/, '')
+    .replace(/^the\s+/, '')
+    .replace(/&/g, ' and ');
+  // "Foo Co., Ltd." ends in two of them.
+  for (let last = null; last !== core; ) {
+    last = core;
+    core = core.replace(LEGAL_FORM, '');
+  }
+  return core.replace(/[^\p{L}\p{N}]+/gu, '') || plain;
+}
+
 export class Store {
   constructor(file) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -115,6 +148,21 @@ export class Store {
         created_at        TEXT NOT NULL
       );
 
+      -- BidBot's run history: one row per run, skip or miss, as the extension
+      -- recorded it. The entry itself is kept whole in data; the columns
+      -- beside it are what the list is sorted and labelled by.
+      CREATE TABLE IF NOT EXISTS runs (
+        id          TEXT PRIMARY KEY,
+        kind        TEXT NOT NULL,
+        plan_name   TEXT,
+        outcome     TEXT NOT NULL,
+        started_at  TEXT NOT NULL,
+        ended_at    TEXT,
+        data        TEXT NOT NULL,
+        received_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS runs_started ON runs (started_at DESC);
+
       CREATE INDEX IF NOT EXISTS records_status ON records (status);
       CREATE INDEX IF NOT EXISTS records_created ON records (created_at DESC);
     `);
@@ -149,6 +197,61 @@ export class Store {
     // column that was only ever added by accident.
     this.addColumn('profile', 'TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS records_user ON records (user_id)');
+
+    // What the duplicate check compares. Refreshed on every start rather than
+    // once, so a change to `companyKey` reaches the rows already here.
+    this.addColumn('company_key', 'TEXT');
+
+    // Why BidBot held a submission for review, as a JSON array of reasons --
+    // an answer that failed its quality rules twice. Null for everything else.
+    this.addColumn('hold_reasons', 'TEXT');
+
+    // The cover letter as it was filed, kept so its Word copy can be built
+    // when an application form first asks for one -- in a table of its own, so
+    // the record rows the dashboard is sent stay small -- and where that copy
+    // went. None on records filed before Word copies of the cover were kept.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS cover_sources (
+        record_id INTEGER PRIMARY KEY,
+        html      TEXT NOT NULL
+      );
+    `);
+    this.addColumn('cover_docx_path', 'TEXT');
+
+    // Receipts (automate-bid-bot, design decision 15): every outcome BidBot
+    // records for a record's application -- confirmed, needs you, not
+    // confirmed, already applied, closed -- with every field it filled and
+    // where each answer came from, the files sent and the confirmation's
+    // screenshot on disk. Who applied and why an application was cancelled
+    // sit on the record beside its apply_status, and receipt_id points at
+    // the receipt that settled it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS applications (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_id       INTEGER NOT NULL,
+        outcome         TEXT NOT NULL,
+        reason          TEXT,
+        site            TEXT,
+        adapter         TEXT,
+        url             TEXT,
+        mode            TEXT,
+        submitted_by    TEXT,
+        started_at      TEXT,
+        submitted_at    TEXT,
+        confirmed_at    TEXT,
+        confirmation    TEXT,
+        fields          TEXT NOT NULL DEFAULT '[]',
+        files           TEXT NOT NULL DEFAULT '[]',
+        screenshot_path TEXT,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS applications_record ON applications (record_id, id);
+    `);
+    this.addColumn('applied_by', 'TEXT');
+    this.addColumn('apply_reason', 'TEXT');
+    this.addColumn('receipt_id', 'INTEGER');
+    this.fillCompanyKeys();
+    this.db.exec('CREATE INDEX IF NOT EXISTS records_company_key ON records (company_key)');
 
     // Every record before this column existed belonged to the one person who
     // used this archive before it had a multi-user concept at all. Give that
@@ -208,6 +311,17 @@ export class Store {
     if (columns.some((column) => column.name === name)) return false;
     this.db.exec(`ALTER TABLE records ADD COLUMN ${name} ${definition}`);
     return true;
+  }
+
+  fillCompanyKeys() {
+    const rows = this.db.prepare('SELECT id, company, company_key FROM records').all();
+    const update = this.db.prepare('UPDATE records SET company_key = ? WHERE id = ?');
+    this.db.exec('BEGIN');
+    for (const row of rows) {
+      const key = companyKey(row.company);
+      if (key !== row.company_key) update.run(key, row.id);
+    }
+    this.db.exec('COMMIT');
   }
 
   /* --- settings ---------------------------------------------------------- */
@@ -272,15 +386,17 @@ export class Store {
     sent = false,
     userId = null,
     profile = null,
+    holdReasons = null,
   }) {
     const at = createdAt || new Date().toISOString();
     const result = this.db
       .prepare(
-        `INSERT INTO records (company, job_title, job_url, status, sent_status, sent_at, mode, created_at, user_id, profile)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO records (company, company_key, job_title, job_url, status, sent_status, sent_at, mode, created_at, user_id, profile, hold_reasons)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         company,
+        companyKey(company),
         jobTitle,
         jobUrl || null,
         status,
@@ -290,6 +406,7 @@ export class Store {
         at,
         userId,
         profile || null,
+        holdReasons && holdReasons.length ? JSON.stringify(holdReasons) : null,
       );
     return Number(result.lastInsertRowid);
   }
@@ -375,18 +492,102 @@ export class Store {
    * either/or, and a single value cannot hold both at once. `none` is where
    * every record starts.
    */
-  setApplyStatus(id, status) {
+  setApplyStatus(id, status, { by = null, reason = null, receiptId = null } = {}) {
     if (!APPLY_STATUSES.includes(status)) throw new Error(`unknown apply status "${status}"`);
+    const none = status === 'none';
     this.db
-      .prepare('UPDATE records SET apply_status = ?, apply_status_at = ? WHERE id = ?')
-      .run(status, status === 'none' ? null : new Date().toISOString(), id);
+      .prepare(
+        `UPDATE records SET apply_status = ?, apply_status_at = ?, applied_by = ?, apply_reason = ?, receipt_id = ?
+          WHERE id = ?`,
+      )
+      .run(
+        status,
+        none ? null : new Date().toISOString(),
+        status === 'applied' ? by || 'person' : null,
+        none ? null : reason,
+        none ? null : receiptId,
+        id,
+      );
     return this.get(id);
+  }
+
+  /* --- receipts ------------------------------------------------------------ */
+
+  addApplication(app) {
+    const json = (v) => JSON.stringify(Array.isArray(v) ? v : []);
+    const text = (v) => (v === null || v === undefined || v === '' ? null : String(v));
+    const result = this.db
+      .prepare(
+        `INSERT INTO applications (record_id, outcome, reason, site, adapter, url, mode, submitted_by,
+           started_at, submitted_at, confirmed_at, confirmation, fields, files, screenshot_path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        app.recordId,
+        app.outcome,
+        text(app.reason),
+        text(app.site),
+        text(app.adapter),
+        text(app.url),
+        text(app.mode),
+        text(app.submittedBy),
+        text(app.startedAt),
+        text(app.submittedAt),
+        text(app.confirmedAt),
+        text(app.confirmation),
+        json(app.fields),
+        json(app.files),
+        text(app.screenshotPath),
+        new Date().toISOString(),
+      );
+    return this.getApplication(Number(result.lastInsertRowid));
+  }
+
+  setApplicationScreenshot(id, file) {
+    this.db.prepare('UPDATE applications SET screenshot_path = ? WHERE id = ?').run(file, id);
+    return this.getApplication(id);
+  }
+
+  getApplication(id) {
+    const row = this.db.prepare('SELECT * FROM applications WHERE id = ?').get(id);
+    return row ? { ...row, fields: JSON.parse(row.fields), files: JSON.parse(row.files) } : null;
+  }
+
+  allScreenshots() {
+    return this.db.prepare('SELECT screenshot_path FROM applications WHERE screenshot_path IS NOT NULL').all().map((r) => r.screenshot_path);
+  }
+
+  /** A record's receipts, newest first. */
+  applicationsFor(recordId) {
+    return this.db
+      .prepare('SELECT * FROM applications WHERE record_id = ? ORDER BY id DESC')
+      .all(recordId)
+      .map((row) => ({ ...row, fields: JSON.parse(row.fields), files: JSON.parse(row.files) }));
   }
 
   markRejected(id) {
     this.db
       .prepare(`UPDATE records SET status = 'rejected', decided_at = ? WHERE id = ?`)
       .run(new Date().toISOString(), id);
+    return this.get(id);
+  }
+
+  /** Keep the filed cover letter's markup, for its Word copy later. */
+  setCoverSource(id, html) {
+    if (!html) {
+      this.db.prepare('DELETE FROM cover_sources WHERE record_id = ?').run(id);
+      return;
+    }
+    this.db.prepare('INSERT OR REPLACE INTO cover_sources (record_id, html) VALUES (?, ?)').run(id, String(html));
+  }
+
+  getCoverSource(id) {
+    return this.db.prepare('SELECT html FROM cover_sources WHERE record_id = ?').get(id)?.html ?? null;
+  }
+
+  /** Where the cover letter's Word copy was written. */
+  setCoverDocx(id, file) {
+    this.db.prepare('UPDATE records SET cover_docx_path = ? WHERE id = ?').run(file, id);
     return this.get(id);
   }
 
@@ -456,21 +657,20 @@ export class Store {
    * second time, and the rule is one application per company per person. The
    * answer is what stops a job link ever being fetched.
    *
-   * Compared on trimmed, case-insensitive values, because the same employer
-   * does not come back byte-identical from one board to the next. A blank
-   * applicant matches the records filed with no applicant (`profile IS NULL`)
+   * Compared on `companyKey`, because the same employer does not come back
+   * byte-identical from one board to the next. A blank applicant matches the records filed with no applicant (`profile IS NULL`)
    * rather than matching everybody's.
    */
   findByCompany(company, profile = null) {
     const applicant = String(profile || '').trim();
     const clause = applicant ? 'lower(trim(profile)) = lower(trim(?))' : 'profile IS NULL';
-    const params = [String(company)];
+    const params = [companyKey(company)];
     if (applicant) params.push(applicant);
     return (
       this.db
         .prepare(
           `SELECT * FROM records
-             WHERE lower(trim(company)) = lower(trim(?))
+             WHERE company_key = ?
                AND ${clause}
              ORDER BY id DESC LIMIT 1`,
         )
@@ -496,6 +696,8 @@ export class Store {
     const record = this.get(id);
     if (!record) return null;
     this.db.prepare('DELETE FROM drafts WHERE record_id = ?').run(id);
+    this.db.prepare('DELETE FROM cover_sources WHERE record_id = ?').run(id);
+    this.db.prepare('DELETE FROM applications WHERE record_id = ?').run(id);
     this.db.prepare('DELETE FROM records WHERE id = ?').run(id);
     return record;
   }
@@ -503,7 +705,7 @@ export class Store {
   /** Clear the log. Returns every row that was removed, so its files can go too. */
   removeAll() {
     const records = this.db.prepare('SELECT * FROM records').all();
-    this.db.exec('DELETE FROM drafts; DELETE FROM records;');
+    this.db.exec('DELETE FROM drafts; DELETE FROM cover_sources; DELETE FROM applications; DELETE FROM records;');
     return records;
   }
 
@@ -515,6 +717,49 @@ export class Store {
       counts.total += Number(row.n);
     }
     return counts;
+  }
+
+  /* --- runs ---------------------------------------------------------------
+     BidBot's run history, as the extension sends it. */
+
+  /**
+   * Keep one run history entry. Sent again -- an outbox retried after a send
+   * whose answer was lost -- it replaces the copy already here.
+   */
+  saveRun(entry) {
+    const iso = (ms) => (Number.isFinite(Number(ms)) && ms ? new Date(Number(ms)).toISOString() : null);
+    this.db
+      .prepare(
+        `INSERT INTO runs (id, kind, plan_name, outcome, started_at, ended_at, data, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, plan_name = excluded.plan_name,
+           outcome = excluded.outcome, started_at = excluded.started_at, ended_at = excluded.ended_at,
+           data = excluded.data, received_at = excluded.received_at`,
+      )
+      .run(
+        String(entry.id),
+        String(entry.kind || 'plan'),
+        entry.planName ? String(entry.planName) : null,
+        String(entry.outcome || 'done'),
+        iso(entry.startedAt) || new Date().toISOString(),
+        iso(entry.endedAt),
+        JSON.stringify(entry),
+        new Date().toISOString(),
+      );
+    return this.getRun(entry.id);
+  }
+
+  getRun(id) {
+    const row = this.db.prepare('SELECT data FROM runs WHERE id = ?').get(String(id));
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  /** Newest first. */
+  listRuns({ limit = 200 } = {}) {
+    return this.db
+      .prepare('SELECT data FROM runs ORDER BY started_at DESC, received_at DESC LIMIT ?')
+      .all(Math.max(1, Math.min(Number(limit) || 200, 1000)))
+      .map((row) => JSON.parse(row.data));
   }
 
   /* --- users --------------------------------------------------------------

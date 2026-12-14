@@ -51,6 +51,11 @@ function main() {
   // The first two <section>s are headers rather than content.
   const DROP_LEADING_SECTIONS = 2;
 
+  // The posting's metadata row (location, job type, "Remote"/"Hybrid"/
+  // "Onsite", level, pay) — dropped from the description above, but read
+  // for the work type first. Prefix only: nothing here is worth flagging.
+  const METADATA_ROW = '[class*="index_job-metadata-row__"]';
+
   const LINKEDIN = "https://www.linkedin.com";
 
   // Spec: "data-index property is a number more than 0".
@@ -122,6 +127,10 @@ function main() {
       // does not. The panel says so rather than silently drifting.
       staleTitleClass: !!titleEl && !titleEl.matches(TITLE_EXACT),
       staleCompanyClass: !!companyEl && !companyEl.matches(COMPANY_EXACT),
+      // The work-type chips on the card ("Remote", "Hybrid", "Onsite"). The
+      // feed is not a remote search, so the worker drops the cards whose
+      // chips say otherwise before opening them (workplace.js).
+      workplace: BidbotWorkplace.labelsIn(el),
       // href is the stable identity; title+company is the fallback when a card
       // has no link yet.
       key: href || `${title}␟${company}`,
@@ -165,6 +174,8 @@ function main() {
     post({
       type: "FEED_STATUS",
       status: {
+        // A bot check or sign-in wall instead of results (pagecheck.js).
+        blocked: globalThis.BidbotPageCheck?.blocked() ?? null,
         streaming,
         harvesting,
         total: found.size,
@@ -286,6 +297,14 @@ function main() {
   // ==========================================================================
 
   function start(options = {}) {
+    // A bot check or sign-in wall: say so and read nothing. Nothing on the
+    // page is clicked or scrolled — it is the person's to pass.
+    const wall = globalThis.BidbotPageCheck?.blocked();
+    if (wall) {
+      status({ harvestComplete: true });
+      return { ok: true, total: found.size, url: location.href, blocked: wall };
+    }
+
     const { autoScroll = true } = options;
 
     if (!streaming) {
@@ -425,6 +444,25 @@ function main() {
     };
   }
 
+  // What the posting says about where the work is done: the page data's
+  // workModel ("Remote", "Hybrid", "Onsite"), the metadata row's chips and
+  // the structured data. The worker drops a job any of them calls hybrid or
+  // on-site (workplace.js).
+  function readWorkplace() {
+    const labels = [];
+    try {
+      const job = JSON.parse(document.getElementById("__NEXT_DATA__")?.textContent || "null")?.props?.pageProps
+        ?.dataSource?.jobResult;
+      if (job?.workModel) labels.push(String(job.workModel));
+      else if (job?.isRemote === true) labels.push("Remote");
+    } catch {
+      // no page data embedded; the row and structured data still count
+    }
+    for (const row of document.querySelectorAll(METADATA_ROW)) labels.push(...BidbotWorkplace.labelsIn(row));
+    labels.push(...BidbotWorkplace.structured());
+    return [...new Set(labels)];
+  }
+
   async function scrapeDetail() {
     const ready = await waitForAny([ORIGIN_EXACT, ORIGIN_PREFIX, DETAIL_ID]);
 
@@ -459,6 +497,7 @@ function main() {
       descriptionHtml: description ? description.el.outerHTML : null,
       descriptionText: description ? textOf(description.el) : null,
       descriptionFound: !!description,
+      workplace: readWorkplace(),
       droppedSections: description?.droppedSections ?? 0,
       droppedBlocks: description?.droppedBlocks ?? 0,
       // Same rebuild tripwire as the cards: prefix matched, pinned hash did not.
@@ -480,7 +519,7 @@ function main() {
       // How the service worker tells "no listener here" apart from
       // "listener is busy" before it decides to inject.
       case "PING":
-        sendResponse({ ok: true, url: location.href, streaming, total: found.size });
+        sendResponse({ ok: true, url: location.href, streaming, total: found.size, blocked: globalThis.BidbotPageCheck?.blocked() ?? null });
         return false;
 
       case "START_STREAM":

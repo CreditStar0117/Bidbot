@@ -178,6 +178,10 @@ code {
 .tab[aria-selected="true"]:hover { border-bottom-color: var(--accent); }
 .tab:focus-visible { box-shadow: inset var(--ring); border-radius: 0; }
 
+/* Five settings sections: each takes the width its name needs, so none is
+   cut short at the panel's usual width. */
+#settingsTabs .tab { flex: 1 1 auto; padding-left: 5px; padding-right: 5px; }
+
 /* Each pane is its own column so the list inside can take the leftover
    height. Because that sets display:flex, the hidden pane needs saying
    explicitly — display:flex would otherwise beat [hidden]. */
@@ -694,9 +698,11 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .form .field-label:first-child { margin-top: 0; }
 
 .form input[type="text"],
+.form input[type="number"],
 .form input[type="password"],
 .form input[type="tel"],
 .form input[type="url"],
+.form input[type="email"],
 .form select,
 .form textarea {
   width: 100%;
@@ -796,3 +802,184 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .test-actions { margin-top: 6px; align-items: center; }
 .test-actions button { flex: none; }
 .test-actions .hint { margin: 0; }
+
+/* Saved profiles: Load and Delete under the list; the name box and its Save as
+   button share one row, the box taking the room. */
+.profile-actions { margin-top: 6px; }
+.profile-save-as { flex-wrap: nowrap; align-items: stretch; }
+.profile-save-as input[type="text"] { flex: 1 1 auto; min-width: 0; }
+.profile-save-as button { flex: none; }
+
+/* ==========================================================================
+   Automation: plans, their steps, the schedule and routing
+   ========================================================================== */
+
+.automation-status {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--fg-soft);
+  background: var(--sunken);
+  border-radius: var(--radius-sm);
+}
+.automation-status.live { color: var(--accent); }
+
+.next-run { margin-top: 6px; }
+.next-run[hidden] { display: none; }
+
+.plan-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.plan-list li {
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.plan-list li:hover { background: var(--surface); }
+.plan-head { display: flex; align-items: baseline; gap: 8px; }
+.plan-name { font-weight: 600; font-size: 12.5px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.plan-badge {
+  flex: none;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  border-radius: var(--pill);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.plan-badge.on { background: var(--ok-soft); color: var(--ok); }
+.plan-summary { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.plan-list .controls { margin-top: 7px; }
+.plan-list .controls button { padding: 4px 9px; font-size: 11.5px; }
+#planListEmpty[hidden], #planStatus[hidden], .plan-editor[hidden], .plan-errors[hidden] { display: none; }
+
+/* Run history: one closed line per run, its steps inside. */
+.run-history { list-style: none; margin: 8px 0 0; padding: 0; }
+.run-history > li {
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.run-history > li.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.run-history summary { padding: 8px 10px; cursor: pointer; font-size: 12px; }
+.run-history summary .run-when { color: var(--muted); }
+.run-history summary .run-line { display: block; margin-top: 2px; color: var(--fg-soft); font-size: 11.5px; }
+.run-outcome { padding: 0 6px; border-radius: var(--pill); font-size: 10.5px; background: var(--sunken); color: var(--muted); }
+.run-outcome.done { background: var(--ok-soft); color: var(--ok); }
+.run-outcome.stopped, .run-outcome.skipped, .run-outcome.missed { background: var(--err-soft); color: var(--err); }
+.run-outcome.running { background: var(--accent-soft); color: var(--accent); }
+.run-body { padding: 0 10px 9px; font-size: 11.5px; color: var(--fg-soft); }
+.run-body p { margin: 4px 0; }
+.run-pairs { list-style: none; margin: 6px 0 0; padding: 0; }
+.run-pairs > li { padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.run-pair-name { font-weight: 600; color: var(--fg); }
+.run-pair-flag { color: var(--err); }
+.run-reasons { margin: 3px 0 0; padding-left: 16px; color: var(--muted); }
+.run-apps-head { margin-top: 8px; font-weight: 600; color: var(--fg); }
+.run-apps { list-style: none; margin: 2px 0 0; padding: 0; }
+.run-apps > li { padding: 4px 0; border-top: 1px solid var(--line-soft); }
+.run-app-outcome { padding: 0 6px; border-radius: var(--pill); font-size: 10.5px; background: var(--sunken); color: var(--muted); }
+.run-app-outcome.confirmed, .run-app-outcome.already-applied { background: var(--ok-soft); color: var(--ok); }
+.run-app-outcome.needs-you, .run-app-outcome.not-confirmed { background: var(--err-soft); color: var(--err); }
+.run-app-outcome.waiting-approval { background: var(--accent-soft); color: var(--accent); }
+.run-app-host { color: var(--muted); }
+.run-app-reason { margin-top: 2px; color: var(--muted); }
+#runHistoryEmpty[hidden], #runHistoryUnsent[hidden] { display: none; }
+
+.plan-editor {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent-soft) 35%, transparent);
+}
+
+.day-picker { display: flex; flex-wrap: wrap; gap: 4px; }
+.day-picker label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  background: var(--surface);
+  cursor: pointer;
+}
+.day-picker input { margin: 0; accent-color: var(--accent); }
+
+.plan-steps { margin: 4px 0 8px; padding: 0; list-style: none; counter-reset: step; }
+.plan-step {
+  position: relative;
+  margin-bottom: 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  counter-increment: step;
+}
+.plan-step:hover { background: var(--surface); }
+.plan-step-title { font-size: 11.5px; font-weight: 600; color: var(--fg-soft); }
+.plan-step-title::before { content: "Step " counter(step); }
+.plan-step .field-label { margin-top: 8px; }
+.plan-step textarea { min-height: 52px; }
+.plan-step .controls { margin-top: 8px; }
+.plan-step .controls button { padding: 3px 8px; font-size: 11px; }
+
+.routing-rules .plan-step-title::before { content: "Rule " counter(step); }
+#routingDefaults[hidden], #routingStatus[hidden], #routingErrors[hidden] { display: none; }
+
+.plan-errors {
+  margin: 10px 0 0;
+  padding: 8px 10px 8px 24px;
+  font-size: 11.5px;
+  color: var(--err);
+  background: var(--err-soft);
+  border-radius: var(--radius-sm);
+}
+
+.controls[hidden] { display: none; }
+
+/* Quality rules: three short numbers side by side with their labels. */
+.quality-grid {
+  display: grid;
+  grid-template-columns: 1fr 8rem;
+  gap: 4px 8px;
+  align-items: center;
+}
+.quality-grid .field-label { margin: 0; }
+
+/* Label beside its input; one pair per row. */
+.apply-grid {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  gap: 4px 8px;
+  align-items: center;
+}
+.apply-grid .field-label { margin: 0; }
+
+.seed-card {
+  border: 1px solid var(--accent, #2563eb);
+  border-radius: 8px;
+  padding: 8px 10px 10px;
+  margin-bottom: 12px;
+}
+.seed-card .form-section { margin-top: 0; }
+
+/* The Job bid pane: applications by where they stand. */
+.apply-pane .form-section .count { margin-left: 4px; vertical-align: 1px; }
+.apply-summary { margin-top: 0; }
+.apply-list li .plan-summary { overflow-wrap: anywhere; }
+.apply-kind { font-weight: 600; color: var(--err); }
+.apply-kind.waiting { color: var(--accent); }
+.apply-kind.done { color: var(--ok); }
+.apply-question { margin-top: 7px; }
+.apply-question .field-label { margin: 0 0 2px; }
+.apply-question input, .apply-question select { width: 100%; }
+.apply-email { margin-top: 6px; display: grid; gap: 4px; }
+.apply-email textarea { width: 100%; min-height: 6em; font-size: 11.5px; }
+.apply-files { margin: 4px 0 0; padding-left: 16px; font-size: 11.5px; }
+.site-modes li { display: flex; align-items: center; gap: 8px; }
+.site-modes .site-host { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.apply-pane .site-modes select { flex: 0 0 8.5rem; width: 8.5rem; }
+.apply-list .apply-files li { border: none; padding: 0; margin: 2px 0; background: none; }
+#needsEmpty[hidden], #approvalEmpty[hidden], #applyQueueEmpty[hidden], #appliedEmpty[hidden], #siteModeEmpty[hidden], #applyStatus[hidden] { display: none; }

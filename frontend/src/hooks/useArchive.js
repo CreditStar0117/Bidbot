@@ -51,7 +51,13 @@ const EMPTY = {
   // the whole archive, not per tab. `secret` rides along so payloadFor and
   // the script generator have it, but nothing here ever edits it.
   sheetSettings: { webAppUrl: '', sheetUrl: '', sheetTabName: '', secret: '' },
+  // BidBot's run history, newest first.
+  runs: [],
 };
+
+/** Newest first by when the run started, replacing an entry already shown. */
+const upsertRun = (runs, run) =>
+  [...runs.filter((r) => r.id !== run.id), run].sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
 
 /**
  * Oldest first, replacing an entry that is already on screen.
@@ -132,6 +138,11 @@ export function useArchive() {
     // Sheet-sync's shared settings changing -- from this browser, on any tab's
     // panel, or another one. Every tab shows the same values, so this is one
     // event for the whole archive rather than something carried on `user`.
+    // A run history entry from BidBot -- a new one, or an older one sent late.
+    stream.addEventListener('run', (event) => {
+      const { run } = JSON.parse(event.data);
+      setState((previous) => ({ ...previous, runs: upsertRun(previous.runs, run) }));
+    });
     stream.addEventListener('sheet_settings', (event) => {
       const { sheetSettings } = JSON.parse(event.data);
       setState((previous) => ({ ...previous, sheetSettings }));

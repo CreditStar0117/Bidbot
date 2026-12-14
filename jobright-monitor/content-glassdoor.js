@@ -80,6 +80,8 @@ function main() {
       // prefix still matched.
       staleTitleClass: !link.matches('[data-test="job-title"]'),
       staleCompanyClass: false,
+      // Any work-type label on the card; the worker drops hybrid and on-site.
+      workplace: BidbotWorkplace.labelsIn(card),
       key: href || `${title}␟${company}`,
       foundAt: new Date().toISOString()
     };
@@ -112,6 +114,8 @@ function main() {
     post({
       type: "FEED_STATUS",
       status: {
+        // A bot check or sign-in wall instead of results (pagecheck.js).
+        blocked: globalThis.BidbotPageCheck?.blocked() ?? null,
         streaming,
         harvesting,
         total: found.size,
@@ -198,6 +202,14 @@ function main() {
   // ==========================================================================
 
   function start(options = {}) {
+    // A bot check or sign-in wall: say so and read nothing. Nothing on the
+    // page is clicked or scrolled — it is the person's to pass.
+    const wall = globalThis.BidbotPageCheck?.blocked();
+    if (wall) {
+      status({ harvestComplete: true });
+      return { ok: true, total: found.size, url: location.href, blocked: wall };
+    }
+
     const { autoScroll = true } = options;
 
     if (!streaming) {
@@ -282,6 +294,8 @@ function main() {
       descriptionHtml: el ? el.outerHTML : null,
       descriptionText: el ? textOf(el) : null,
       descriptionFound: !!el,
+      // jobLocationType TELECOMMUTE in the posting's structured data.
+      workplace: BidbotWorkplace.structured(),
       staleDetailClass: !block && !!el
     };
   }
@@ -297,7 +311,7 @@ function main() {
         return true;
 
       case "PING":
-        sendResponse({ ok: true, url: location.href, streaming, total: found.size });
+        sendResponse({ ok: true, url: location.href, streaming, total: found.size, blocked: globalThis.BidbotPageCheck?.blocked() ?? null });
         return false;
 
       case "START_STREAM":

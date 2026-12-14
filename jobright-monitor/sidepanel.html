@@ -56,18 +56,35 @@
       </div>
 
       <div id="auto-controls">
-        <!-- Which job board Auto fetches from. Only Jobright is wired up; the
-             others can be picked, and say so, but Start stays off for them. -->
+        <!-- Which job board Auto fetches from, grouped by the region it bids
+             in. Every board here but Monster is wired up; Monster can be
+             picked, and says so, but Start stays off. A board of the other
+             region than the active profile is refused at Start. -->
         <select id="jobSource" class="source-select" aria-label="Job board">
-          <option value="jobright">Jobright</option>
-          <option value="dice">Dice</option>
-          <option value="glassdoor">Glassdoor</option>
-          <option value="monster">Monster</option>
+          <optgroup label="United States">
+            <option value="jobright">Jobright</option>
+            <option value="dice">Dice</option>
+            <option value="glassdoor">Glassdoor</option>
+            <option value="builtin">Built In</option>
+            <option value="jobgether">Jobgether</option>
+            <option value="himalayas">Himalayas</option>
+            <option value="greenhouse">Greenhouse</option>
+            <option value="monster">Monster</option>
+          </optgroup>
+          <optgroup label="Europe">
+            <option value="bestjobs">BestJobs (Romania)</option>
+            <option value="devjob">DevJob.ro</option>
+            <option value="ejobs">eJobs</option>
+            <option value="hipo">Hipo</option>
+            <option value="remjobs">RemJobs (Europe)</option>
+            <option value="firstengineer">FirstEngineer</option>
+          </optgroup>
         </select>
         <p id="sourceNote" class="hint warn source-note" hidden></p>
 
-        <!-- Dice and Glassdoor search by a typed keyword; Jobright's feed is
-             personalized and takes no search term, so this stays hidden for it. -->
+        <!-- Every board but Jobright searches by a typed keyword; Jobright's
+             feed is personalized and takes no search term, so this stays
+             hidden for it. -->
         <input id="searchTitle" type="text" class="search-title" aria-label="Job title to search"
                placeholder="e.g. Java Engineer" autocomplete="off" spellcheck="false" hidden>
 
@@ -91,6 +108,8 @@
           <input id="saveJobs" type="checkbox" checked>
           POST to <code>localhost:4500/save-data</code>
         </label>
+
+        <p id="nextRun" class="hint next-run" hidden></p>
       </div>
 
       <p id="manual-lead" class="hint" hidden>
@@ -139,14 +158,39 @@
     </div>
   </section>
 
+  <!-- Applying: the queue saved jobs are applied from, what needs the
+       person, what waits for Approve, each site's mode, and the receipts. -->
   <section id="pane-bid" class="pane" role="tabpanel" aria-labelledby="tab-bid" hidden>
-    <p class="empty">
-      <strong>Job bid</strong> has no behaviour yet — this pane is the shell for it.
-    </p>
-    <p class="empty">
-      <span id="bidCount">0</span> job(s) collected so far are available to it,
-      with their description, company, title and URL already read.
-    </p>
+    <div class="form apply-pane">
+      <p id="applySummary" class="hint apply-summary">Nothing applied yet.</p>
+
+      <h3 class="form-section">Needs you <span id="needsCount" class="count">0</span></h3>
+      <ul id="needsList" class="plan-list apply-list"></ul>
+      <p id="needsEmpty" class="hint">Nothing needs you.</p>
+
+      <h3 class="form-section">Waiting for approval <span id="approvalCount" class="count">0</span></h3>
+      <ul id="approvalList" class="plan-list apply-list"></ul>
+      <p id="approvalEmpty" class="hint">Supervised sites wait here, filled, for Approve.</p>
+
+      <h3 class="form-section">Queue <span id="applyQueueCount" class="count">0</span></h3>
+      <ul id="applyQueueList" class="plan-list apply-list"></ul>
+      <p id="applyQueueEmpty" class="hint">Saved jobs from a plan step with Apply on join the queue.</p>
+
+      <h3 class="form-section">Saved jobs</h3>
+      <p class="hint"><span id="bidCount">0</span> job(s) in the list; those saved can be applied to by hand.</p>
+      <ul id="savedApplyList" class="plan-list apply-list"></ul>
+
+      <h3 class="form-section">Applied</h3>
+      <ul id="appliedList" class="plan-list apply-list"></ul>
+      <p id="appliedEmpty" class="hint">No applications yet.</p>
+
+      <h3 class="form-section">Sites</h3>
+      <p class="hint">Automatic submits once every check passes; supervised waits for Approve;
+        assist fills and leaves the submit to you. A site with no adapter is supervised.</p>
+      <ul id="siteModeList" class="plan-list apply-list site-modes"></ul>
+      <p id="siteModeEmpty" class="hint">Sites appear here once a job is applied on them.</p>
+      <p id="applyStatus" class="hint" hidden></p>
+    </div>
   </section>
 
   <!-- Opened by the "Settings" button on the Generate pane, not a top-level tab. -->
@@ -168,6 +212,14 @@
       <button id="subtab-profile" class="tab" role="tab"
               aria-selected="false" aria-controls="subpane-profile" tabindex="-1">
         Profile
+      </button>
+      <button id="subtab-applying" class="tab" role="tab"
+              aria-selected="false" aria-controls="subpane-applying" tabindex="-1">
+        Applying
+      </button>
+      <button id="subtab-automation" class="tab" role="tab"
+              aria-selected="false" aria-controls="subpane-automation" tabindex="-1">
+        Automation
       </button>
     </nav>
 
@@ -199,6 +251,33 @@
         <textarea id="masterResume" rows="12"
                   placeholder="Paste your full resume — every role, bullet and skill. Sent with each job description so the tailored resume is built from your real experience."></textarea>
         <p class="hint">Sent to OpenAI with every job, together with the prompt and the job description.</p>
+        <label class="field-label" for="fixedSummary">Fixed summary</label>
+        <textarea id="fixedSummary" rows="4"
+                  placeholder="Optional. Used word for word as the resume's summary."></textarea>
+        <p class="hint">When set, every resume carries exactly this summary, whatever ChatGPT writes.
+          Leave it blank to let ChatGPT write one for each job.</p>
+
+        <h3 class="form-section">Quality rules</h3>
+        <p class="hint">What a good answer must look like. In a plan run, an answer that breaks a rule is
+          written once more with the broken rules listed; breaking one again, it is saved held for your
+          review. In a run you start, broken rules show on the job. Leave a field blank to switch its
+          rule off.</p>
+        <label class="field-label" for="qualityRoles">Roles, one per line</label>
+        <textarea id="qualityRoles" rows="5"
+                  placeholder="Senior Software Engineer | Acme | Bucharest, Romania | Mar 2020 - Present"></textarea>
+        <p class="hint">Title | Company | Location | Dates, in the resume's order — checked unchanged.</p>
+        <div class="quality-grid">
+          <label class="field-label" for="qualityBullets">Bullets per role</label>
+          <input id="qualityBullets" type="text" placeholder="7/5/5/5/2" spellcheck="false">
+          <label class="field-label" for="qualitySkillLines">Skill lines</label>
+          <input id="qualitySkillLines" type="text" inputmode="numeric" placeholder="6">
+          <label class="field-label" for="qualityMinWords">Words per bullet, at least</label>
+          <input id="qualityMinWords" type="text" inputmode="numeric" placeholder="25">
+        </div>
+        <label class="field-label" for="qualityBanned">Words never used</label>
+        <input id="qualityBanned" type="text" placeholder="Led, Architected, Collaborated">
+        <label class="field-label" for="qualityHeadline">Headline</label>
+        <input id="qualityHeadline" type="text" placeholder="Senior Software Engineer">
       </section>
 
       <section id="subpane-resumeStyle" class="subpane" role="tabpanel" aria-labelledby="subtab-resumeStyle" hidden>
@@ -225,6 +304,31 @@
       </section>
 
       <section id="subpane-profile" class="subpane" role="tabpanel" aria-labelledby="subtab-profile" hidden>
+        <label class="field-label" for="savedProfiles">Saved profiles</label>
+        <select id="savedProfiles"></select>
+        <div class="controls profile-actions">
+          <button id="loadSavedProfile" type="button">Load</button>
+          <button id="deleteSavedProfile" type="button" class="danger" disabled>Delete</button>
+        </div>
+        <p class="hint">Load fills every setting from a profile you saved, or from a template that
+          ships with BidBot; press <strong>Save</strong> to use it. Your API key stays as it is.</p>
+
+        <label class="field-label" for="profileName">Save current settings as</label>
+        <div class="controls profile-save-as">
+          <input id="profileName" type="text" autocomplete="off" spellcheck="false" maxlength="60"
+                 placeholder="e.g. EU full stack">
+          <button id="saveProfileAs" type="button" disabled>Save as</button>
+        </div>
+        <p id="savedProfilesStatus" class="hint" hidden></p>
+
+        <label class="field-label" for="region">Region</label>
+        <select id="region">
+          <option value="US">United States</option>
+          <option value="EU">Europe</option>
+        </select>
+        <p class="hint">Which job boards this profile bids on. Start refuses a board from the other
+          region, so a resume written for one market is never sent to the other.</p>
+
         <label class="field-label" for="countryName">Country name</label>
         <input id="countryName" type="text" autocomplete="off" spellcheck="false"
                placeholder="e.g. United States">
@@ -239,7 +343,246 @@
           Change the name and the whole board is open again.</p>
       </section>
 
-      <div class="controls form-actions">
+      <!-- What this profile applies with. Saved with the profile's Save. -->
+      <section id="subpane-applying" class="subpane" role="tabpanel" aria-labelledby="subtab-applying" hidden>
+        <div id="seedCard" class="seed-card" hidden>
+          <h3 class="form-section">Four common questions first</h3>
+          <p class="hint">Asked once for this profile, so the first application forms are not all
+            Needs you. Every answer can be changed below afterwards.</p>
+          <label class="field-label" for="seedHeard">How did you hear about this job?</label>
+          <input id="seedHeard" type="text" placeholder="e.g. Job board">
+          <label class="field-label" for="seedRelocation">Are you willing to relocate?</label>
+          <select id="seedRelocation">
+            <option value="">—</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+          <label class="field-label" for="seedWorkMode">How do you prefer to work?</label>
+          <select id="seedWorkMode">
+            <option value="">—</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On site</option>
+          </select>
+          <label class="field-label" for="seedStart">When could you start?</label>
+          <input id="seedStart" type="text" placeholder="e.g. 2 weeks after an offer">
+          <div class="controls">
+            <button id="seedSave" class="primary" type="button">Save answers</button>
+            <button id="seedSkip" type="button">Skip</button>
+          </div>
+          <p id="seedStatus" class="hint" hidden></p>
+        </div>
+
+        <h3 class="form-section">Applicant details</h3>
+        <p class="hint">Typed into application forms for this profile. Kept in this browser and sent
+          only to the form being filled and to your collector with the receipt — never to OpenAI.</p>
+        <div class="apply-grid">
+          <label class="field-label" for="apFirstName">First name</label>
+          <input id="apFirstName" type="text" autocomplete="off">
+          <label class="field-label" for="apMiddleName">Middle name</label>
+          <input id="apMiddleName" type="text" autocomplete="off">
+          <label class="field-label" for="apLastName">Last name</label>
+          <input id="apLastName" type="text" autocomplete="off">
+          <label class="field-label" for="apEmail">Email</label>
+          <input id="apEmail" type="email" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apPhoneCode">Phone dial code</label>
+          <input id="apPhoneCode" type="text" autocomplete="off" placeholder="+40">
+          <label class="field-label" for="apPhone">Phone number</label>
+          <input id="apPhone" type="tel" autocomplete="off" placeholder="without the dial code">
+          <label class="field-label" for="apStreet">Street</label>
+          <input id="apStreet" type="text" autocomplete="off">
+          <label class="field-label" for="apCity">City</label>
+          <input id="apCity" type="text" autocomplete="off">
+          <label class="field-label" for="apPostcode">Postcode</label>
+          <input id="apPostcode" type="text" autocomplete="off">
+          <label class="field-label" for="apState">County or state</label>
+          <input id="apState" type="text" autocomplete="off">
+          <label class="field-label" for="apCountry">Country</label>
+          <input id="apCountry" type="text" autocomplete="off">
+          <label class="field-label" for="apLinkedIn">LinkedIn</label>
+          <input id="apLinkedIn" type="url" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apGitHub">GitHub</label>
+          <input id="apGitHub" type="url" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apPortfolio">Portfolio</label>
+          <input id="apPortfolio" type="url" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apNoticePeriod">Notice period</label>
+          <input id="apNoticePeriod" type="text" placeholder="e.g. 1 month">
+          <label class="field-label" for="apEarliestStart">Earliest start</label>
+          <input id="apEarliestStart" type="text" placeholder="e.g. 2 weeks after an offer">
+          <label class="field-label" for="apSalary">Salary expectation</label>
+          <input id="apSalary" type="text" placeholder="e.g. 85000 a year">
+          <label class="field-label" for="apSalaryCurrency">Currency</label>
+          <input id="apSalaryCurrency" type="text" placeholder="EUR">
+          <label class="field-label" for="apRelocation">Willing to relocate</label>
+          <select id="apRelocation">
+            <option value="">Not said</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+          <label class="field-label" for="apWorkMode">Work mode</label>
+          <select id="apWorkMode">
+            <option value="">Not said</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On site</option>
+          </select>
+        </div>
+        <label class="field-label" for="apWorkAuth">Authorised to work in</label>
+        <textarea id="apWorkAuth" rows="3" spellcheck="false" placeholder="EU: yes&#10;UK: no&#10;US: no"></textarea>
+        <label class="field-label" for="apSponsorship">Needs visa sponsorship in</label>
+        <textarea id="apSponsorship" rows="3" spellcheck="false" placeholder="EU: no&#10;US: yes"></textarea>
+        <p class="hint">One country or region per line, "name: yes" or "name: no". A form asking about a
+          country not listed goes to Needs you — these answers are never guessed.</p>
+        <label class="field-label" for="apLanguages">Languages</label>
+        <textarea id="apLanguages" rows="3" spellcheck="false" placeholder="English: C1&#10;Romanian: Native"></textarea>
+        <div class="apply-grid">
+          <label class="field-label" for="apGender">Gender</label>
+          <input id="apGender" type="text">
+          <label class="field-label" for="apEthnicity">Ethnicity</label>
+          <input id="apEthnicity" type="text">
+          <label class="field-label" for="apVeteran">Veteran status</label>
+          <input id="apVeteran" type="text">
+          <label class="field-label" for="apDisability">Disability</label>
+          <input id="apDisability" type="text">
+        </div>
+        <p class="hint">Voluntary diversity questions. "Prefer not to say" picks the form's own
+          decline option.</p>
+
+        <h3 class="form-section">Stored answers</h3>
+        <label class="field-label" for="storedAnswers">Questions you have answered</label>
+        <textarea id="storedAnswers" rows="8" spellcheck="false"
+                  placeholder="Q: How did you hear about us?&#10;A: Job board&#10;&#10;Q: Do you have a non-compete agreement?&#10;A: No"></textarea>
+        <p class="hint">A question asked the same way again is answered from here. Answering a question
+          under Needs you adds it, unless you untick "remember".</p>
+
+        <h3 class="form-section">Preferences</h3>
+        <label class="opt"><input id="generatedAnswers" type="checkbox">
+          Let ChatGPT answer open questions ("Why do you want to join us?") from the job and your resumes</label>
+        <label class="opt"><input id="attestation" type="checkbox">
+          Tick "I certify this application is true" for me</label>
+        <label class="opt"><input id="consentMarketing" type="checkbox">
+          Accept marketing emails from employers</label>
+        <label class="opt"><input id="consentTalentPool" type="checkbox">
+          Join employers' talent pools</label>
+        <p class="hint">The consent to process the application itself is always given. Each site's
+          mode — automatic, supervised or assist — is set in the Job bid pane.</p>
+
+        <h3 class="form-section">Other sites</h3>
+        <p class="hint">The common application sites (Greenhouse, Lever, Ashby, Workable,
+          SmartRecruiters, Teamtailor, Recruitee, Personio, BambooHR, Breezy, JOIN) can be filled
+          already. An employer's own careers site can be filled, supervised, once you allow it here.</p>
+        <div class="controls">
+          <button id="allowAllSites" type="button">Allow filling on other sites</button>
+          <span id="allowAllSitesStatus" class="hint"></span>
+        </div>
+      </section>
+
+      <!-- Plans, their schedule and routing. Each plan is saved on its own
+           with Save plan, so the profile's Save and Revert are hidden here. -->
+      <section id="subpane-automation" class="subpane" role="tabpanel" aria-labelledby="subtab-automation" hidden>
+        <p id="automationStatus" class="automation-status">Loading…</p>
+
+        <label class="opt">
+          <input id="automationPaused" type="checkbox">
+          Pause scheduled starts (Run now still works)
+        </label>
+
+        <label class="field-label" for="graceMinutes">Late-start window (minutes)</label>
+        <input id="graceMinutes" type="number" min="0" max="1440" step="10" inputmode="numeric">
+        <p class="hint">A start missed because Chrome was closed or the computer asleep still runs this
+          long after its time; later than that, it is recorded as missed. Chrome must be open for a
+          plan to start.</p>
+
+        <label class="field-label" for="resumeCap">Daily resume cap (per applicant)</label>
+        <input id="resumeCap" type="number" min="1" max="10000" step="10" inputmode="numeric">
+        <p class="hint">Once this many resumes have been written for an applicant in a day — by a plan,
+          Start or Manual — no more are written for them until midnight. Jobs are still collected; a
+          later run writes them.</p>
+        <label class="field-label" for="applyCap">Daily application cap (per applicant)</label>
+        <input id="applyCap" type="number" min="1" max="1000" step="5" inputmode="numeric">
+        <p class="hint">Once this many applications have been submitted for an applicant in a day, later
+          saved jobs wait in the queue for the next day. Submissions are always at least a minute apart.</p>
+        <p id="usageToday" class="hint usage-today"></p>
+
+        <h3 class="form-section">Plans</h3>
+        <ul id="planList" class="plan-list"></ul>
+        <p id="planListEmpty" class="hint">No plans yet. A plan is a list of steps — a board, the titles to
+          search there and the profile to write with — run one after another at the times you set.</p>
+        <div class="controls plan-list-actions">
+          <button id="newPlan" type="button">New plan</button>
+        </div>
+        <p id="planStatus" class="hint" hidden></p>
+
+        <div id="planEditor" class="plan-editor" hidden>
+          <label class="field-label" for="planName">Plan name</label>
+          <input id="planName" type="text" autocomplete="off" spellcheck="false" maxlength="60"
+                 placeholder="e.g. Morning EU">
+
+          <label class="opt">
+            <input id="planEnabled" type="checkbox" checked>
+            Run on its schedule
+          </label>
+
+          <span class="field-label">Days</span>
+          <div id="planDays" class="day-picker" role="group" aria-label="Days the plan runs"></div>
+
+          <label class="field-label" for="planTimes">Start times</label>
+          <input id="planTimes" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="e.g. 08:30, 13:30">
+          <p class="hint">Local time, 24-hour, separated by commas.</p>
+
+          <span class="field-label">Steps</span>
+          <ol id="planSteps" class="plan-steps"></ol>
+          <div class="controls">
+            <button id="addStep" type="button">Add step</button>
+          </div>
+
+          <ul id="planErrors" class="plan-errors" hidden></ul>
+
+          <div class="controls form-actions">
+            <button id="savePlan" class="primary" type="button">Save plan</button>
+            <button id="cancelPlan" type="button">Cancel</button>
+          </div>
+        </div>
+
+        <h3 class="form-section">Routing</h3>
+        <p class="hint">For a step set to <strong>Route by title</strong>: each job goes to the profile of
+          the first rule any of whose words match its title, the way the boards match a search, or to the
+          fallback. A rule may only name profiles of its own region.</p>
+
+        <label class="field-label" for="routingRegion">Region</label>
+        <select id="routingRegion">
+          <option value="EU">Europe</option>
+          <option value="US">United States</option>
+        </select>
+        <p id="routingDefaults" class="hint" hidden>These are the default EU rules, pointing at the
+          profiles you saved from the two EU templates. Edit them, or Save routing to keep them as they are.</p>
+
+        <ol id="routingRules" class="plan-steps routing-rules"></ol>
+        <div class="controls">
+          <button id="addRule" type="button">Add rule</button>
+        </div>
+
+        <label class="field-label" for="routingFallback">Fallback profile</label>
+        <select id="routingFallback"></select>
+
+        <ul id="routingErrors" class="plan-errors" hidden></ul>
+        <div class="controls form-actions">
+          <button id="saveRouting" class="primary" type="button">Save routing</button>
+        </div>
+        <p id="routingStatus" class="hint" hidden></p>
+
+        <h3 class="form-section">Run history</h3>
+        <p class="hint">The last 60 runs — plans, their skipped or missed slots, and runs you started —
+          newest first. Open one for each step and title: what was found, written, saved, held or
+          failed, and why.</p>
+        <p id="runHistoryUnsent" class="hint warn" hidden></p>
+        <p id="applyHostSummary" class="hint" hidden></p>
+        <ul id="runHistory" class="run-history"></ul>
+        <p id="runHistoryEmpty" class="hint">No runs yet.</p>
+      </section>
+
+      <div class="controls form-actions" id="profileActions">
         <button id="saveProfile" class="primary" disabled>Save</button>
         <button id="revertProfile" disabled>Revert</button>
       </div>

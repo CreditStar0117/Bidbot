@@ -4,6 +4,13 @@ A Chrome (MV3) extension. Opens `https://jobright.ai/jobs/recommend`, reads
 every recommendation card, and streams **job title · company · link** into a
 side panel docked to the right of the window — one card at a time, live.
 
+It reads US boards (Jobright, Dice, Glassdoor, Built In, Jobgether, Himalayas,
+Greenhouse) and EU boards (BestJobs, DevJob.ro, eJobs, Hipo, RemJobs,
+FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
+
+**Only remote jobs are fetched.** Hybrid and on-site jobs are dropped on every
+board — see [Remote only](#remote-only).
+
 ## What it does
 
 1. **Opens the page.** Pressing **Start** finds an open recommendations tab or
@@ -11,9 +18,10 @@ side panel docked to the right of the window — one card at a time, live.
 2. **Extracts each card.** Every element whose `data-index` is a number is
    treated as a card; inside it the extension reads the `h2` job title, the
    company name, and the link URL.
-3. **Streams to the panel.** Each card that clears the filter below is pushed
-   to the panel the instant it does. Nothing is collected up and dumped at the
-   end.
+3. **Streams to the panel.** Each card that clears the filters below is
+   pushed to the panel the instant it does. Nothing is collected up and dumped
+   at the end. A card whose board marks it hybrid or on-site never gets there
+   ([Remote only](#remote-only)).
 4. **Filters out what the collector already has.** Every card found is a
    candidate, not yet a caught item: `/get-item` is asked about it by company
    and title, and one the collector already holds is dropped outright — never
@@ -21,7 +29,9 @@ side panel docked to the right of the window — one card at a time, live.
    to the collector.**
 5. **Visits each survivor.** Opened in its own tab, switched to, and read. If
    the posting's origin links to `https://www.linkedin.com` the tab is closed
-   and the job is dropped; otherwise the description block is read out.
+   and the job is dropped; otherwise the description block is read out. A
+   posting that turns out hybrid or on-site is dropped here, before any
+   resume is written for it.
 6. **Builds a resume and a cover letter.** The description goes to OpenAI with
    the prompt set under **ChatGPT setting**. The answer is JavaScript — a `resume`
    object baked into the resume template as a static, script-free page, and
@@ -29,6 +39,59 @@ side panel docked to the right of the window — one card at a time, live.
 7. **POSTs it** — but only if the resume built. Each job whose resume and
    cover letter came back is sent to `http://localhost:4500/save-data`; one
    whose generation failed is left unsaved, and retried on the next run.
+
+## Remote only
+
+Every run fetches remote jobs only. Two layers make sure of it.
+
+**1. Each board's search asks for remote jobs**, wherever the board can:
+
+| Board | How its search is kept to remote |
+|---|---|
+| Dice | `filters.workplaceTypes=Remote` |
+| Glassdoor | `remoteWorkType=1` |
+| Built In | `/jobs/remote` (its "Fully Remote" filter) |
+| Jobgether, Himalayas | remote-only boards |
+| Greenhouse | the job's location must say remote (and nothing else — see below) |
+| eJobs | its remote list, `/locuri-de-munca/remote/<title>` |
+| Hipo | its **Remote** filter, `/cautajobfiltre/Toate-Domeniile/Toate-Orasele/Remote/<title>` |
+| RemJobs | `workplace=remote` on its API |
+| FirstEngineer | `remote=remote` |
+| Jobright, BestJobs, DevJob.ro | no filter to ask for — every card carries its work type instead |
+
+**2. Every job is checked against what the board says** (`workplace.js`,
+shared by every board's tab and the worker):
+
+- **The card, as it arrives** — its work-type label (Jobright's chip,
+  Built In's "Remote or Hybrid", BestJobs' `workMode`, DevJob's `workplace`,
+  RemJobs' `workplace`, FirstEngineer's tag), its title ("Data Engineer
+  (Hybrid)") and its location. A card that says hybrid or on-site is dropped
+  like a duplicate: never listed, never stored, never opened. The queue line
+  counts them: `· 12 not remote`.
+- **The posting, once read** — its own work-type field (Jobright's
+  `workModel`, eJobs' *Mod de lucru*, BestJobs' `remote`/`partialRemote`,
+  Built In's header), its `JobPosting` structured data, and what the
+  description requires: "3 days a week in the office", "this is a hybrid
+  role", "Work type: On-site", "must be able to work onsite", "within
+  commuting distance". The row says why, e.g. *Not remote · hybrid per the
+  description — "3 days a week in the office" · skipped*, and no resume is
+  written or sent.
+
+What counts:
+
+- **Anything that says hybrid or on-site wins.** A job labelled remote whose
+  description asks for office days is dropped.
+- **A label that offers remote beside hybrid or office is not remote**:
+  Built In's "Remote or Hybrid" and "In-Office or Remote" are dropped. To keep
+  them, set `MIXED_IS_REMOTE = true` at the top of `workplace.js`. A place
+  beside remote ("Remote or New York" on Dice) is not a work type and is kept.
+- **Only requirements count in a description.** "Hybrid cloud", "occasional
+  on-site visits", "our offices in London" do not make a job hybrid.
+- **A job nothing speaks for is kept** — it came from a remote search.
+
+Jobright's recommend page has no search to filter: it shows what your
+Jobright job preferences ask for. Setting the work model there to remote only
+means fewer of its cards are dropped here.
 
 ## What matches what
 
@@ -85,8 +148,9 @@ for exactly this case.
 ## Dice
 
 The **job board** select under Auto/Manual picks where Auto fetches from:
-Jobright (everything above) or Dice. Glassdoor and Monster are listed but have
-no fetcher yet, so Start stays off for them.
+Jobright (everything above), Dice, Glassdoor, Built In, Jobgether, Himalayas
+or Greenhouse. Monster is listed but has no fetcher yet, so Start stays off
+for it. Every board but Jobright searches by the title typed under the select.
 
 With Dice, Start opens a fixed search (`DICE_SEARCH_URL` in `background.js`:
 full-time, remote, United States, "data engineer") and `content-dice.js` reads
@@ -142,11 +206,470 @@ li[data-test="jobListing"]                             <- the card
   happens the page has no cards, so nothing is found. Pass the check in the
   tab and press Start again.
 
+## Built In
+
+Start opens Built In's remote search for the typed title, narrowed to the
+United States (`builtinSearchUrl` in `background.js`), and
+`content-builtin.js` reads it. That search also lists "Remote or Hybrid" and
+"In-Office or Remote" jobs; their label is read beside the house icon on the
+card and they are dropped ([Remote only](#remote-only)).
+
+```
+[data-id="job-card"]                  <- the card (id job-card-<job id>)
+  ├─ a[data-id="job-card-title"]      <- title = its text, link = its href (/job/<slug>/<id>)
+  └─ [data-id="company-title"]        <- company
+```
+
+- **Pages.** 25 jobs a page, server-rendered, so pages 2, 3, … are fetched
+  (`?page=N`) as on Dice.
+- **Job page.** The description is `#job-post-body-<job id>`, with the
+  `JobPosting` structured data standing in.
+
+## Jobgether
+
+Start opens Jobgether's search for the typed title, narrowed to jobs open
+from the United States (`jobgetherSearchUrl`); every Jobgether job is remote.
+`content-jobgether.js` reads it.
+
+```
+a[href^="/offer/"]                    <- title = its text, link = its href (/offer/<id>-<slug>)
+  closest .group                      <- the card
+    a[href*="company="]               <- company (fallback: the logo's alt)
+```
+
+- **Pages.** 50 jobs a page, server-rendered, at `/search-offers/N?…`;
+  signed out, Jobgether serves ten of them. In the browser Jobgether's own
+  script redraws the list with only 20 cards and no pager, so every page —
+  the one on screen too — is fetched and read as the server sent it, and the
+  pager is read from those.
+- **Title.** Jobgether's search matches loosely, so only cards whose title
+  matches the search are kept — the same rule as Greenhouse, below.
+- **Job page.** The `JobPosting` structured data first — the page also shows
+  similar offers, each with its own `[data-role="text"]`, so the markup is
+  only the fallback.
+
+## Himalayas
+
+Himalayas publishes a free search API whose results carry the whole
+description. Start opens a Himalayas page and `content-himalayas.js` pages
+through `/jobs/api/search?q=<title>&country=US` from inside it, 20 jobs a
+request, in the API's relevance order (`sort=recent` mixes in every new job
+that holds any one of the words). The API still matches loosely, so only jobs
+whose title holds the search words in order are kept — the same rule as
+Greenhouse, below. Each job arrives with its description, so the visit queue
+does not open a page for it — it goes straight to the resume. If the API does
+not answer, the job links on the page stand in.
+
+## Greenhouse
+
+Greenhouse is one job board per company, with no public search across them.
+`content-greenhouse.js` reads the companies listed in `BOARDS` at the top of
+that file through Greenhouse's public Job Board API, keeps the jobs whose
+title matches the search and whose location is remote — only remote: not
+"Remote or Hybrid - NYC" — and not tied to somewhere outside the US, and
+streams them newest first. A title matches when
+it holds the search words in order, each a whole word, with at most one other
+word between two of them, the last allowed to run on: "data engineer" takes
+"Data Engineering Lead" and "Data/ML Engineer" but not "Data Center Electrical
+Engineer"; "java engineer" takes "Java Software Engineer" but not "JavaScript
+Engineer". Each one
+carries its description, as on Himalayas, and is saved with the company's own
+posting URL — the page where the application is made.
+
+- **More companies.** Add the board token — the `<token>` in a careers page
+  at `job-boards.greenhouse.io/<token>` — to `BOARDS` and reload the extension.
+- **The tab.** Start opens MyGreenhouse (`my.greenhouse.io/jobs`) only so the
+  script has a page to run on; nothing is read from it, and signed out it is
+  just the sign-in page. A company's `job-boards.greenhouse.io` board would
+  not do: many redirect to the company's own site.
+- **Auto-scroll off** reads only the first six boards.
+
+## EU job boards
+
+The board picker has two groups, **United States** and **Europe**. The EU
+boards, all searched by the job title typed under the picker:
+
+| Board | What is read | Postings |
+|---|---|---|
+| BestJobs (Romania) | its JSON API, 24 a page, by cursor (`location[]=romania`); the cards the page embeds if the API does not answer. No remote filter: each card's `workMode` is checked | `.job-description`; work mode from `job.remote` / `job.partialRemote` |
+| DevJob.ro | the whole public feed (`/api/jobsLight`) once, newest first; paused jobs and jobs written for another language than English or Romanian are left out. Each job's `workplace` is checked | read by the generic fallbacks (the page renders in the browser) |
+| eJobs | its remote list (`/locuri-de-munca/remote/<title>`), live: scrolled until no card is added, then **Next** pressed | `.jobs-show-main-description__content`; work mode from *Mod de lucru* |
+| Hipo | its **Remote**-filtered result pages (`/cautajobfiltre/…/Remote/<title>`), 20 a page, following `rel="next"` | `#anunt-content` |
+| RemJobs (Europe) | its JSON API with `region=europe&workplace=remote`, 15 a page; closed jobs skipped | read by the generic fallbacks |
+| FirstEngineer | its server-rendered result pages with `remote=remote`, 25 a page; each card's work tag is checked | `.desc`, else its `JobPosting` structured data |
+
+Every request is made from the board's own tab, one at a time with a pause, so
+it carries your session and passes the site's bot checks the way your own
+browsing does. eJobs and RemJobs refuse anything that is not a browser; if a
+board shows a check page, pass it in the tab and press **Start** again.
+
+The same title rule as Greenhouse applies, so the sites' loose matches are
+dropped. A run stops at 50 new jobs, 400 cards read, 20 pages, or three pages
+in a row with no matching title. Each posting is opened in a tab, as on the US
+boards; the description is read from the board's own block, then the page's
+`JobPosting` structured data, then data the page embeds, and last the block
+holding the most paragraph text. Anything but the board's own block means its
+markup has moved: the job still goes through, and the selector at the top of
+that board's file is the thing to update.
+
+### Regions
+
+Every board is US or EU, and so is every profile (Settings → Profile →
+**Region**). **Start refuses a board of the other region**, before any tab
+opens, so a resume written for one market is never sent to the other. The
+panel says so under the picker as soon as the two disagree. A profile saved
+before regions existed is a US profile.
+
+### Saved profiles and the EU templates
+
+Settings → Profile → **Saved profiles** keeps a whole setup — prompt, master
+resume, fixed summary, resume style, region, country and applicant — under a
+name. **Load** fills the form and leaves it unsaved (**Save** applies it,
+**Revert** undoes it); **Save as** stores the form under the name and makes it
+the active profile in one step. The API key is never part of a named profile:
+**Load** keeps whatever key is typed.
+
+Two templates ship with the extension, under `presets/`:
+
+- **EU · Full stack** — software, frontend, backend and full stack roles;
+  headline "Senior Software Engineer".
+- **EU · Data engineer** — data and big-data roles; headline "Senior Data
+  Engineer".
+
+Both set Region EU, country Romania and the EU-1 style, and share one master
+resume (`presets/eu-master-resume.txt`) and one fixed summary. To start:
+
+1. Settings → Profile → pick a template → **Load**.
+2. ChatGPT setting → in **Master resume**, replace `{{FULL_NAME}}`,
+   `{{EMAIL}}`, `{{PHONE}}` and `{{LINKEDIN_URL}}` with your details.
+3. Profile → set **Applicant** to your name.
+4. Type a name under **Save current settings as** → **Save as**.
+
+Generation is refused while any `{{NAME}}`-style placeholder is left in the
+master resume or the fixed summary, so a template's placeholder never reaches
+OpenAI or a resume.
+
+### Fixed summary
+
+ChatGPT setting → **Fixed summary**. When set, every resume carries exactly
+that paragraph as its summary, whatever the model wrote; blank lets the model
+write one per job.
+
+### Bold keywords
+
+The EU prompts ask for technology keywords in `<strong>…</strong>`. In the
+summary and bullets, `<strong>`, `<b>` and `**markdown bold**` are rendered
+bold; every other tag, and a tag with any attribute, stays visible text.
+
+### Adding another EU board
+
+1. Write `content-<key>.js`: an immediately-run function that calls
+   `BidbotEuKit.run({ key, name, isListPage, pages, detail })` —
+   `pages(ctx)` is an async generator yielding arrays of
+   `{ title, company, href, location, workplace }`; `detail.selectors` lists
+   where a posting's description sits, and `detail.workplace()` (optional)
+   returns its work-type label. Ask the board's search for remote jobs if it
+   can, and pass whatever work type a card carries as `workplace`. `content-hipo.js` (fetched pages) and
+   `content-remjobs.js` (a JSON API) are short examples.
+2. `background.js` → `SOURCES`: add `{ name, region: "EU", url, patterns,
+   script: [EU_KIT, "content-<key>.js"] }`, and a search URL in `sourceUrl`
+   if the board has one.
+3. `manifest.json`: the host under `host_permissions`, and a
+   `content_scripts` entry with
+   `["workplace.js", "content-eu-kit.js", "content-<key>.js"]`.
+4. `sidepanel.html`: an `<option>` in the Europe group; `sidepanel.js`: the
+   key in `SOURCE_NAMES`, `EU_SOURCES` and `SOURCE_OPENING`.
+5. Reload the extension.
+
+## Bid plans and the schedule
+
+Settings → **Automation** runs bids without anyone pressing Start.
+
+A **plan** is an ordered list of steps. Each **step** names:
+
+- one **board**;
+- the **titles** to search there, one per line — "software engineer",
+  "frontend engineer", "backend engineer", "full stack engineer" is one step,
+  not four runs;
+- the **profile** its resumes are written with: one saved profile of the
+  board's region, or **Route by title** (see *Routing* below);
+- **New jobs at most**, 1–50, counted across all the step's titles;
+- **Apply to the jobs it saves**, on for a new step.
+
+**New plan** opens the editor; **Save plan** checks the whole plan and lists
+every reason it cannot be saved, each naming its step: a board BidBot cannot
+read, a profile that is not saved, a profile or routing rule of the other
+region, a step with no title, a cap out of range, a time that is not `HH:MM`.
+
+Each plan has **days** and **start times** (local, 24-hour, e.g.
+`08:30, 13:30`), and **Run on its schedule** to switch it on or off. **Run
+now** starts a plan at once, from its first step. **Edit** and **Delete**
+(press it twice) do what they say.
+
+### How a plan runs
+
+A plan runs as its (step, title) pairs, one after another. Each pair is an
+ordinary run, exactly as if Start had been pressed with that board and title:
+the same region check, duplicate filter, visits, generation and save. A pair
+starts only when the previous pair's board has finished its harvest and both
+queues are empty. A posting found under two titles of a step is read once.
+
+- **One run at a time.** A slot that comes while any run is active — a plan's
+  or one you started — is skipped and recorded; **Run now** says why it cannot
+  start. **Start** on the Generate tab is refused while a plan runs.
+- **Stop** on the Generate tab ends the whole plan: the running pair stops as
+  a run you started would, and the steps after it do not run.
+- **Pause scheduled starts** stops every scheduled start until it is switched
+  off again; each slot that comes meanwhile is recorded as skipped, and is not
+  run late when the pause is lifted. **Run now** still works.
+- **The worker can be suspended mid-plan.** The plan is written down beside
+  the run it is doing; the watchdog alarm picks it up within a minute,
+  finishes the pair that was running and goes on with the next. No pair runs
+  twice.
+
+### Routing
+
+A step set to **Route by title** lets each job's title choose its profile.
+Settings → Automation → **Routing** holds, per **Region**, an ordered list of
+rules — some **title words** and the profile they **send to** — and a
+**Fallback profile**. A job goes to the profile of the first rule any of whose
+words match its title, by the same whole-word rule the boards search with
+("big data" matches "Senior Big Data Engineer", "data" does not match
+"Metadata"); with no match, to the fallback. **Add rule**, **Move up**,
+**Move down** and **Remove** edit the list; **Save routing** checks and keeps
+it.
+
+Everything about a routed job follows its profile: the duplicate check's
+applicant, the prompt, master resume, fixed summary and resume style it is
+written with, and the country tab it is saved under. Its row on the Generate
+tab names the profile and the rule that chose it, and the run's history counts
+jobs per profile.
+
+A rule may only name profiles of its own region; one that names the other
+region's is refused, and so is a plan whose routing could send a job to one.
+
+**The EU defaults.** A template cannot be saved under its own name, so a
+profile remembers which template it was loaded from. Once you have saved one
+profile from *EU · Data engineer* and one from *EU · Full stack*, EU routing —
+until you edit it — offers: `data engineer`, `big data`, `etl`,
+`data platform`, `analytics engineer` → the profile saved from *EU · Data
+engineer*, everything else → the one saved from *EU · Full stack*.
+
+### Chrome must be open
+
+The schedule lives in the extension, so **Chrome must be open and the
+computer awake** for a plan to start. A slot missed while Chrome was closed or
+the computer asleep still runs if Chrome comes back within the **late-start
+window** (default 120 minutes); later than that it is recorded as missed. A
+computer that slept through two slots runs once when it wakes, not twice.
+
+The Automation tab and the Generate tab both show the **next start**.
+
+### Safety in an unattended run
+
+- **A board that asks for a check is left alone.** Every board's script looks
+  at its page before reading it: a challenge (Cloudflare, Turnstile,
+  PerimeterX, DataDome, hCaptcha, reCAPTCHA, Akamai) or a sign-in wall where
+  the results should be. A blocked board reads nothing and clicks nothing; its
+  step ends as **blocked**, its tab is left open for you to pass the check,
+  and the plan goes on with the next step. A sign-up prompt with a close
+  button is not a wall. Nothing is ever solved or bypassed.
+- **Failures of the moment are tried again.** In a plan run, no response at
+  all (OpenAI or the collector), OpenAI answering 429 or 5xx, and a posting
+  tab that does not load are tried again after 30 s, 2 min and 5 min. After
+  the last try the job is left unsaved, so a later run picks it up. Each
+  retry is counted in the history. A 4xx such as a bad key is not retried,
+  and a run you started with **Start** shows its failures at once, as before.
+- **A daily resume cap per applicant** (default 150, under Settings →
+  Automation). Every resume counts — from a plan, **Start** or **Manual** —
+  and once an applicant's cap is reached no more are written for them until
+  local midnight. Jobs are still collected and filtered; nothing is saved for
+  them, so a later run writes them. The history says when and for whom the
+  cap was reached, and counts the jobs it held back.
+- **Answers are checked.** Each answer is held to its profile's quality rules
+  (see *Quality rules*): a plan run writes a failing answer once more, then
+  saves it held for your review if it fails again.
+- **Tokens are counted.** OpenAI's `usage` from every answer is added to the
+  run's history entry, to its (step, title) pair and to the day. The
+  Automation tab shows today's resumes per applicant and the day's tokens.
+
+### Run history and notifications
+
+Every run leaves an entry: a plan's run, a slot skipped or missed, and a run
+you started with **Start**. The last 60 are kept and listed under Settings →
+Automation → **Run history**, newest first, with the run still going at the
+top. Each opens to its (step, title) pairs — board, title and profile — with
+what each came to: cards, new, already applied, not remote, written, written
+again, saved, held, failed, retries and over the daily cap, the reason for
+every failure, hold, skip or block, and the OpenAI tokens the run used.
+
+Each entry is also sent to the collector's `/api/runs` and listed in the
+dashboard's **Runs** view, newest first, each opening to its steps. With the
+backend down the entry waits in the extension and is sent after the next run
+that finds it running; the Run history says how many are still waiting.
+
+A plan's run ends with a desktop notification of one line — "Morning EU: 31
+saved, 4 held, Hipo and eJobs blocked", with the daily cap when it was
+reached. A slot skipped or missed says so too ("Lunch skipped (13:30): a run
+was active"). Clicking it opens the panel on that entry. A run you start
+yourself is not announced: you are there.
+
+## Applying
+
+A plan step with **Apply to the jobs it saves** on hands every job it saves to
+the application queue. For each one BidBot finds the application form, fills
+it from the profile, uploads the job's resume and cover letter, and submits it
+according to the site's mode. The **Job bid** tab shows all of it. A job saved
+another way can be applied to by hand: **Apply** beside it under **Saved jobs**.
+
+### Before the first application
+
+Settings → **Applying** holds, for each profile (saved with it like the rest):
+
+- **Applicant details**: name, email, phone with its dial code, address,
+  LinkedIn, GitHub and portfolio, notice period, earliest start, salary
+  expectation, relocation, work mode, where you may work and where you need
+  sponsorship, languages, and the voluntary diversity questions ("Prefer not
+  to say" picks the form's own option for it).
+- **Stored answers**: the questions you have answered, each a `Q:` line and
+  an `A:` line. A question asked the same way again is answered from here.
+  The first time, **Four common questions first** asks how you heard about
+  jobs, relocation, work mode and start date; **Save answers** or **Skip**.
+- **Preferences**: whether ChatGPT may answer open questions ("Why do you want
+  to join us?"), and whether to tick the attestation, marketing emails and
+  talent pools for you. The consent to process the application is always
+  given; the other boxes stay off unless ticked here.
+- **Other sites**: the common application sites (Greenhouse, Lever, Ashby,
+  Workable, SmartRecruiters, Teamtailor, Recruitee, Personio, BambooHR,
+  Breezy, JOIN) can be filled from the start. **Allow filling on other sites**
+  asks Chrome once for access to every site, so an employer's own careers page
+  can be filled too. Without it, such a job goes to Needs you naming the site.
+
+**Where your details go.** Applicant details and stored answers stay in this
+Chrome profile's storage, which is not encrypted (see *Your API key*). They
+are typed only into the application forms BidBot fills, and each receipt on
+your collector keeps the fields as they were sent. They are never sent to
+OpenAI: a generated answer's request carries the question, the job
+description, and the tailored and master resumes, with nothing added from
+Applicant details or Stored answers. Generated answers are cached per job and
+question, and the receipt marks them as generated.
+
+### Modes
+
+Each application site has one mode, shown and changed under **Sites** in the
+Job bid tab:
+
+- **Automatic**: submits once the final check passes. The default for a site
+  with an adapter (see *Adding an adapter*).
+- **Supervised**: fills to the last step, then waits under **Waiting for
+  approval**. **Approve** brings the tab forward and BidBot presses submit.
+  The default for every other site. **No adapter ships yet, so every site
+  starts supervised.**
+- **Assist**: fills and stops; you submit, then press **Mark applied**.
+
+The **final check** runs on the last step, before anything is pressed: every
+required field holds an answer from an allowed source and reads back as kept;
+no validation message shows; no challenge is on the page; the record is not
+held and not already applied; the applicant's daily application cap is not
+reached; and a minute has passed since the last submission. A failed check
+sends the job to Needs you, naming the check.
+
+**The breaker.** Three engine failures in a row on an automatic site (a value
+that will not stay, a validation error that will not clear, no submit
+control, no confirmation) switch that site to supervised and say so in a
+notification. A sign-in, a challenge or a question for you does not count.
+
+**Never twice.** A record already applied to is skipped before anything
+opens. `submitting` is written before submit is pressed, and a submit is never
+pressed again: after a restart BidBot only looks for the confirmation, and
+without one the job goes to Needs you as *not confirmed*. A site that says
+you have already applied marks the record applied, by you.
+
+**Pace.** At most **Daily application cap (per applicant)** submissions a day
+(default 40, under Settings → Automation); later jobs wait in the queue for
+the next day. Submissions are always at least a minute apart.
+
+### Needs you
+
+Whatever BidBot will not or cannot do goes to **Needs you** in the Job bid
+tab, with the reason: a sign-in, an account to create, a challenge, a
+verification code, an assessment, a form in a language BidBot does not read,
+a question it has no allowed answer for, a validation error, a value the site
+did not keep, no submit control, no confirmation, no application form, an
+apply-by-email posting, a board that asks you to sign in or unlock the job
+before it shows an Apply ("Sign in to apply", "Unlock to apply"), a job that
+takes applications by phone, or a final check that failed.
+
+- **Continue** goes on from where the job stopped. A question gets an answer
+  box; with **Remember for later forms** ticked (the default) the answer is
+  added to the profile's stored answers, and the next form with that question
+  needs no one.
+- **Open tab** brings the job's tab forward. Up to five Needs-you tabs stay
+  open; older ones are closed and **Reopen** opens the job again.
+- **A sign-in** is announced at once in a notification. Sign in in the tab;
+  BidBot looks at it every 10 seconds for 30 minutes and carries on as soon as
+  the form appears, with no second entry.
+- **Apply by email** shows the address, a drafted message and the files.
+  BidBot does not send email.
+- **Mark applied** records it applied by you; **Dismiss** drops the job.
+
+### Receipts
+
+Each application that ends (confirmed, already applied, closed, needs you, or
+not confirmed) is sent to the collector's `/api/applications`: the job, site,
+mode, who submitted, the times, every field with its answer and where the
+answer came from, the files, and a screenshot of the confirmation. A confirmed
+application marks the record applied by BidBot (by you, when you pressed
+Approve or Mark applied); an already-applied page marks it applied by you; a
+closed posting cancels it as closed. The other two leave the record as it was.
+The
+Job bid tab's **Applied** list and the dashboard's Applied column link each
+**receipt**. A run's history entry, and its notification, count the
+applications ("31 saved, 4 held, 24 applied, 3 need you"), and the entry lists
+each one with its outcome.
+
+### What BidBot never does
+
+- Solve, skip or work around a CAPTCHA or any other challenge.
+- Create an account, or read an email or SMS code.
+- Apply through LinkedIn or Indeed, or follow a link to them.
+- Press submit twice for one job.
+
+### Adding an adapter
+
+The engine fills any form on its own; an adapter tells it only what it cannot
+guess for one site, and lets that site start automatic. An adapter ships only
+when the site's saved pages pass.
+
+Pages already saved from real sites, with scripts and personal details
+removed, are in `test/fixtures/apply/`: one posting per board under
+`postings/`, Greenhouse's and Lever's form, confirmation and closed pages, and
+an employer's own form under `vistulo/`. Each file's first comment says where
+it came from. `test/saved-pages.test.mjs` runs on them.
+
+1. Save every step of the site's form, its confirmation, and its
+   already-applied and closed pages under `test/fixtures/apply/<site>/`, with
+   no personal data in them.
+2. Write `apply-<site>.js`, which calls `BidbotApplyKit.use({ name, hosts, … })`
+   with only what the site needs: `formRoot`, `steps`, `setters`, `kindOf`,
+   `dropZone`, `confirmation`, `alreadyApplied`, `closed`, `signIn`,
+   `assessment` (see the top of `content-apply-kit.js`).
+3. Add `{ name, hosts, file: "apply-<site>.js" }` to `ADAPTERS` in
+   `applying.js`, so the file is put into frames BidBot injects the kit into.
+4. In `manifest.json`, add the hosts to `host_permissions`, and to the
+   `content_scripts` entry that loads `pagecheck.js` and
+   `content-apply-kit.js`, with the adapter file after them.
+5. Add a test that walks the saved pages: every field filled and kept, the
+   right files uploaded, the final check passed, submit pressed and the
+   confirmation recognised, and the already-applied and closed pages
+   recognised.
+
 ## What a caught item shows
 
 Every row is a job the collector did **not** already have — duplicates are
 filtered out before the list, so they never appear. Each row carries the title,
-company and link, then its outcome: saved, dropped as LinkedIn, or not sent.
+company and link, then its outcome: saved, dropped as LinkedIn, dropped as not
+remote (with what gave it away), or not sent.
 Expanding it shows:
 
 | | |
@@ -314,6 +837,33 @@ check, the panel says so on that row rather than hiding it.
 The filter only runs while **POST to localhost:4500/save-data** is ticked. With
 saving off the collector holds nothing, so every candidate is new.
 
+### One application per company per applicant
+
+The rule is the company, not the posting: a second role at an employer is that
+employer a second time, so it is dropped whatever its title or link. Four things
+hold it, because no one of them can alone:
+
+1. **The name.** "Availity, LLC" and "Availity", "Yudrio, Inc." and "Yudrio",
+   "The Home Depot" and "Home Depot" are one company. A legal form at the end, a
+   leading "The", a trailing "(DSS)", accents and punctuation are ignored
+   (`companyKey`, once in `backend/src/db.js` and once in `background.js`, which
+   must stay equal). Nothing else is, so a name kept apart on purpose
+   ("Pyramid Consulting1") stays its own company.
+2. **Claims, for cards in one run.** The collector only knows what has been
+   saved, and a job takes minutes to get there. So the first card through claims
+   its company and the others are dropped at the filter, without opening
+   anything. This holds with saving off too. The claim is on the stored job, so
+   it survives Chrome taking the worker, and it goes when the job fails, or on
+   **Clear**.
+3. **Asked again before the visit.** The answer can be old by the time a job
+   reaches the front of the queue. If the collector now has the company, the row
+   says **Already applied · not opened, skipped** and nothing is spent.
+4. **Refused at the save.** The worker sends `unique: true` to `/save-data`,
+   which makes the check and the insert one step and answers `409` with
+   `duplicate: true` to a company already there. The row says **Already applied
+   · not saved again**. The dashboard's CSV import does not send it: a
+   spreadsheet of applications already made may hold two roles at one employer.
+
 ### Why the filter is its own queue
 
 The two stages run at completely different speeds. A `/get-item` call is a
@@ -377,6 +927,11 @@ with the exact roles read out of your template, so you can copy what you need
 into your prompt. It is reference only — displayed, never sent. A test asserts
 the system message reaching the endpoint is character-for-character your prompt,
 with no contract and no role list added.
+
+The one addition is to the **user** message, and only in a plan run: an answer
+that breaks the profile's quality rules is written once more with a
+`=== CORRECTIONS ===` section after the job description and master resume,
+listing what to fix (see *Quality rules*). The prompt is still sent unchanged.
 
 ### That code is parsed, never run
 
@@ -522,9 +1077,17 @@ Then the job is POSTed as JSON to `http://localhost:4500/save-data`
   "coverletter": "<textarea>Dear hiring manager, …</textarea>",
   "company":     "Acme Corp",
   "job_title":   "Senior Frontend Engineer",
-  "user":        "United States"
+  "user":        "United States",
+  "profile":     "ana",
+  "unique":      true
 }
 ```
+
+A resume held by the quality gate also carries `"hold": true` and
+`"holdReasons": ["Deloitte: 4 bullets, expected 5", …]`. The collector files a
+held job as **pending**, whatever its tab's Automatic setting, and the
+dashboard's review queue shows the reasons. An ordinary save sends neither
+field, so it is the same request as before.
 
 **`user` is whatever Profile's Country name field holds** — plain text, sent
 as typed, so the collector knows which country tab this application belongs
@@ -583,11 +1146,31 @@ to `0` — it is the only place the threshold appears.
 
 | File             | Role |
 |------------------|------|
-| `manifest.json`  | MV3 manifest, scoped to `jobright.ai` and `*.jobright.ai` |
+| `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
+| `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
 | `content-dice.js` | The same for dice.com: cards, later pages by fetch, the job page |
 | `content-glassdoor.js` | The same for glassdoor.com: cards, "Show more jobs", the job page |
+| `content-builtin.js` | The same for builtin.com: cards, later pages by fetch, the job page |
+| `content-jobgether.js` | The same for jobgether.com: cards, later pages by fetch, the offer page |
+| `content-himalayas.js` | The same for himalayas.app: jobs and descriptions from its search API |
+| `content-greenhouse.js` | Greenhouse company boards (`BOARDS`) read through the Job Board API |
+| `content-eu-kit.js` | Shared by every EU board: messages, limits, title match, paging loop, description fallbacks |
+| `content-bestjobs.js`, `content-devjob.js`, `content-ejobs.js`, `content-hipo.js`, `content-remjobs.js`, `content-firstengineer.js` | One EU board each: where its results and descriptions are |
+| `presets/eu-master-resume.txt` | The EU master resume, with `{{…}}` placeholders for contact details |
+| `presets/eu-fixed-summary.txt` | The summary every EU resume carries |
+| `presets/eu-fullstack-prompt.txt`, `presets/eu-data-engineer-prompt.txt` | The prompts of the two EU templates |
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
+| `automation.js`  | Bid plans, their schedule and title routing: the rules, with no `chrome.*` calls — imported by `background.js` and by the tests |
+| `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
+| `icons/bidbot-128.png` | The run notifications' icon |
+| `pagecheck.js`   | Loaded first in every board's tab: tells a challenge page or a sign-in wall from results, without touching the page |
+| `applylink.js`   | Loaded in every board's tab: finds a posting's Apply control and what it does (on the board, a link out, an email, or something only you can do: sign in, unlock, phone) |
+| `applicant.js`   | Applicant details, stored answers and application preferences on a profile: reading, checking, the values never sent to OpenAI |
+| `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
+| `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
+| `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
+| `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
 | `sidepanel.js`   | Live rendering |
@@ -597,6 +1180,7 @@ to `0` — it is the only place the threshold appears.
 | `resume_temples/resume-template-da1.html` | Style `DA-1`: classic serif, centred small-caps name and headings, a rule either side of each heading |
 | `resume_temples/resume-template-fs1.html` | Style `FS-1` (FS-style-1): centred header with a labelled contact line, a double rule over each capitals heading, "Role \| Company" in navy |
 | `resume_temples/resume-template-fs2.html` | Style `FS-2` (FS-style-2): all serif, centred capitals headings over a thin rule, "Company – Role \| dates" with the company in teal |
+| `resume_temples/resume-template-eu1.html` | Style `EU-1`: graph-paper sheet, monospace captions with a filled square, keywords in bold; the EU templates' style |
 
 ## Load it
 
@@ -737,6 +1321,41 @@ written to storage. No prompt, no master resume, no job description: this is
 only a "does this key and model answer at all" check, not a rehearsal of a
 real generation. A bad key, a bad model id, or no response inside 20s comes
 back as `Failed: …` with OpenAI's own error message where there is one.
+
+### Quality rules
+
+Under the fixed summary, **Quality rules** say what a good answer must look
+like — every field optional, blank switching its rule off:
+
+- **Roles, one per line**, as `Title | Company | Location | Dates`, in the
+  resume's order: the answer must list exactly these, unchanged (case, spacing
+  and the kind of dash do not count).
+- **Bullets per role**, such as `7/5/5/5/2`.
+- **Skill lines**, and **Words per bullet, at least** (tags such as
+  `<strong>` are not words).
+- **Words never used**, such as `Led, Architected, Collaborated`, matched as
+  whole words in any case in bullets and skill lines — "architecture" is
+  fine.
+- **Headline**, the second item of CONTACT.
+
+Every answer is also checked for placeholders left in it (`{{…}}`, `[X%]`,
+`[Company]`) and, when the profile has a fixed summary, for that summary in
+the built document. **Save** refuses rules it cannot read and says why.
+
+The EU templates ship the rules their prompts ask for: the five fixed roles,
+7/5/5/5/2 bullets, six skill lines, at least 25 words per bullet, no "Led",
+"Architected" or "Collaborated" in any tense, and the headline — "Senior
+Software Engineer" or "Senior Data Engineer".
+
+What happens to an answer that breaks a rule depends on who is watching:
+
+- **A plan run** writes it once more, the broken rules listed after the job
+  description and master resume. If the second answer passes it is saved as
+  usual and the history counts one regeneration; if it breaks a rule again it
+  is saved **held** with the reasons, and stays pending on the dashboard until
+  you approve it.
+- **A run you started** (Start, or Manual) saves it as usual; its row lists
+  each broken rule as a warning.
 
 ## Your API key
 
