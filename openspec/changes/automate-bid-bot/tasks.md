@@ -64,7 +64,7 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 
 ## 8. Form engine and locator (phase 3)
 
-- [ ] 8.1 `content-apply-kit.js`, which reads the form:
+- [x] 8.1 `content-apply-kit.js`, which reads the form:
   - field discovery;
   - question text (label, `aria-*`, legend, nearby text, placeholder, name);
   - required fields;
@@ -74,8 +74,8 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
   - the confirmation.
 
   Verify with fixture forms: one fixture with every field kind yields the right question, kind and required flag for each field.
-- [ ] 8.2 Setters with read-back for text, native select, custom dropdown (React-Select, Select2, MUI Autocomplete), radio, checkbox, date, phone with a country picker, location autocomplete and rich text. Verify in headless Chrome on fixture pages built with React and those widget libraries: every value is held in the page's own state, not only in the DOM; a widget that ignores synthetic events reads back as unfilled.
-- [ ] 8.3 File upload through `DataTransfer`, for file inputs and drop zones, with Word chosen when `accept` excludes PDF. Verify in headless Chrome: the fixture's handler receives a File with the right name, type and bytes; a Word-only input gets the `.docx`.
+- [x] 8.2 Setters with read-back for text, native select, custom dropdown (React-Select, Select2, MUI Autocomplete), radio, checkbox, date, phone with a country picker, location autocomplete and rich text. Verify in headless Chrome on fixture pages built with React and those widget libraries: every value is held in the page's own state, not only in the DOM; a widget that ignores synthetic events reads back as unfilled.
+- [x] 8.3 File upload through `DataTransfer`, for file inputs and drop zones, with Word chosen when `accept` excludes PDF. Verify in headless Chrome: the fixture's handler receives a File with the right name, type and bytes; a Word-only input gets the `.docx`.
 - [ ] 8.4 The locator:
   - each board script reports its Apply control and kind (on board, link out, email);
   - follow new tabs (`openerTabId`) and redirects;
@@ -84,12 +84,12 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
   - LinkedIn and Indeed are never followed.
 
   Add `all_frames` and host permissions to the manifest. Verify with one saved posting per board: each reaches its form or email, and an iframe-embedded Greenhouse form is filled inside its frame.
-- [ ] 8.5 Detecting each situation in design decision 14: sign-in, account required, challenge, verification code, assessment, already applied, closed, excluded site, language. Verify with one fixture per situation: each is reported with its reason, and nothing on the page is clicked.
+- [x] 8.5 Detecting each situation in design decision 14: sign-in, account required, challenge, verification code, assessment, already applied, closed, excluded site, language. Verify with one fixture per situation: each is reported with its reason, and nothing on the page is clicked.
 
 ## 9. Answer engine (phase 3)
 
-- [ ] 9.1 The question bank: intents with English and Romanian patterns, plus label normalisation. Verify with a table of labels taken from the fixture forms: each maps to its intent; an unknown label maps to none; no label maps wrongly to a protected intent.
-- [ ] 9.2 The answer sources in order, each with a confidence:
+- [x] 9.1 The question bank: intents with English and Romanian patterns, plus label normalisation. Verify with a table of labels taken from the fixture forms: each maps to its intent; an unknown label maps to none; no label maps wrongly to a protected intent.
+- [x] 9.2 The answer sources in order, each with a confidence:
   1. applicant details;
   2. stored answers;
   3. derived from the master resume (years per skill with overlaps counted once, current title, degree);

@@ -153,6 +153,7 @@ export async function startBrowser({ routes = {}, port = 9334 } = {}) {
       problems,
       cdp,
       async goto(to) {
+        page.world = null;
         const done = new Promise((r) => loaded.push(r));
         await cdp("Page.navigate", { url: to.startsWith("http") ? to : origin + to });
         await Promise.race([done, sleep(10000)]);
@@ -182,9 +183,39 @@ export async function startBrowser({ routes = {}, port = 9334 } = {}) {
         await page.eval(CHROME_STUB);
         for (const file of files) await page.eval(fs.readFileSync(path.join(EXT, file), "utf8") + "\n;true");
       },
-      deliver: (message) => page.run((m) => window.__deliver(m), message),
-      sent: () => page.run(() => window.__sent),
-      clicks: () => page.run(() => window.__clicks),
+      // Content scripts in a world of their own, as Chrome runs them: the
+      // page's DOM, not its JavaScript. `frame` picks a frame by a test on its
+      // URL; the top frame by default. deliver/sent/clicks then talk to it.
+      async injectIsolated(files, { frame = null } = {}) {
+        const tree = (await cdp("Page.getFrameTree")).result.frameTree;
+        const all = [];
+        const walk = (node) => {
+          all.push(node.frame);
+          for (const child of node.childFrames || []) walk(child);
+        };
+        walk(tree);
+        const target = frame ? all.find((f) => frame(f.url)) : all[0];
+        if (!target) throw new Error("no such frame");
+        const world = await cdp("Page.createIsolatedWorld", { frameId: target.id, worldName: `bidbot-${Date.now()}` });
+        page.world = world.result.executionContextId;
+        await page.evalIn(page.world, CHROME_STUB);
+        for (const file of files) await page.evalIn(page.world, fs.readFileSync(path.join(EXT, file), "utf8") + "\n;true");
+        return target;
+      },
+      async evalIn(contextId, source) {
+        const r = await cdp("Runtime.evaluate", { expression: source, contextId, awaitPromise: true, returnByValue: true });
+        if (r.result?.exceptionDetails) {
+          throw new Error(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text);
+        }
+        return r.result?.result?.value;
+      },
+      world: null,
+      deliver: (message) =>
+        page.world
+          ? page.evalIn(page.world, `window.__deliver(${JSON.stringify(message)})`)
+          : page.run((m) => window.__deliver(m), message),
+      sent: () => (page.world ? page.evalIn(page.world, "window.__sent") : page.run(() => window.__sent)),
+      clicks: () => (page.world ? page.evalIn(page.world, "window.__clicks") : page.run(() => window.__clicks)),
       async shot(file) {
         const r = await cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
         fs.writeFileSync(file, Buffer.from(r.result.data, "base64"));

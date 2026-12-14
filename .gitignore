@@ -4,3 +4,7 @@ frontend/node_modules/
 
 # Database
 backend/database/
+
+# The form engine's test widgets: installed and built on demand
+jobright-monitor/test/widgets/node_modules/
+jobright-monitor/test/fixtures/apply/widgets/build/
