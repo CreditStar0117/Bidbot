@@ -179,4 +179,27 @@ await test("8.4 a page with the kit missing gets it injected into the frame that
   chrome.scripting.executeScript = run;
 });
 
+await test("8.4 a posting that needs the person first (apply by phone, sign in to apply): Needs you with the reason, nothing pressed", async () => {
+  const phone = "https://bestjobs.example/posting/10";
+  const seenPhone = posting(phone);
+  const reason = 'this job takes applications by phone ("Apply by phone")';
+  await apply(10, phone, { kind: "person", host: "bestjobs.example", url: phone, email: null, need: "no-form", reason });
+  const byPhone = await settled(10);
+  assert.equal(byPhone.state, "needs-you");
+  assert.deepEqual([byPhone.need.kind, byPhone.need.reason], ["no-form", reason]);
+  assert.ok(!seenPhone.includes("PRESS_APPLY"), "nothing pressed");
+
+  // Found on the page when the run did not record it.
+  const signin = "https://glassdoor.example/posting/11";
+  const seenSignin = posting(signin, {
+    find: { kind: "person", need: "signin", reason: 'the board asks you to sign in to apply ("Sign in to apply")', label: "Sign in to apply" }
+  });
+  await apply(11, signin, { kind: "unknown", host: "glassdoor.example" });
+  const job = await settled(11);
+  assert.equal(job.state, "needs-you");
+  assert.equal(job.need.kind, "signin");
+  assert.match(job.need.reason, /sign in to apply/);
+  assert.ok(seenSignin.includes("FIND_APPLY") && !seenSignin.includes("PRESS_APPLY"), "asked, never pressed");
+});
+
 done();

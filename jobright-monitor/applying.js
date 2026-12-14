@@ -633,6 +633,7 @@ export function createApplier(deps) {
       job.hopped = true;
       if (!target || target.kind === "none") break;
       if (target.kind === "email") return { email: target.email };
+      if (target.kind === "person") return { person: { need: target.need === "signin" ? "signin" : "no-form", reason: target.reason } };
       if (target.kind === "excluded") return { excluded: target.host };
       if (target.kind === "link" && target.url) {
         const to = hostOf(target.url);
@@ -1082,6 +1083,7 @@ export function createApplier(deps) {
 
       if (at.excluded) return needsYou(job, { kind: "excluded", reason: `${at.excluded} is never applied through` });
       if (at.email) return byEmail(job, at.email, prof);
+      if (at.person) return needsYou(job, { kind: at.person.need, reason: at.person.reason || "the board needs you before there is a form" });
       if (at.none) {
         const blocked = at.unreadable?.[0];
         return needsYou(job, {

@@ -89,7 +89,7 @@ const BANK = [
   ["graduation_year", /\bgraduat(ion|ed)\b.*\b(year|date|when)\b|\b(year|date) of graduation\b|\ban(ul)? (absolvirii|de absolvire)\b/],
   ["field_of_study", /\b(field|area|major|discipline) of study\b|\bmajor\b|\bspeciali[sz]are\b|\bdomeniu(l)? de studiu\b/],
 
-  ["heard_about", /\bhow did (you )?(hear|find|learn|come across)\b|\bwhere did (you )?(hear|find|see)\b|\b(source|referral source|how found)\b|\bcum (ai|ati) aflat\b|\bunde (ai|ati) (aflat|gasit|vazut)\b/],
+  ["heard_about", /\bhow did (you )?(hear|find|learn|come across)\b|\bhow (you )?(heard|found|learned|came across)\b|\bwhere did (you )?(hear|find|see)\b|\b(source|referral source|how found)\b|\bcum (ai|ati) aflat\b|\bunde (ai|ati) (aflat|gasit|vazut)\b/],
   ["referral", /\b(were|was) (you )?referred\b|\breferr(al|ed by|er)\b|\b(employee|internal) referral\b|\brecomandat de\b/],
   ["previously_employed", /\b(previously|ever|before) (been )?(worked|employed)\b.*\b(for|at|by|with)\b|\b(former|ex) employee\b|\bat lucrat (anterior|inainte)\b/],
 

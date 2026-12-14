@@ -254,7 +254,21 @@
   // The words of the question, in the design's order: label[for], wrapping
   // label, aria-labelledby, aria-label, the fieldset's legend, the nearest
   // text before it, the placeholder, then name or id.
+  // What a file input's own label often says, when the question ("Resume/CV",
+  // "Cover letter") is on the group around it.
+  const ACTION_LABEL = /^(attach|upload|browse|choose( a)? file|select( a)? file|add( a)? file|[iî]ncarc[aă]|ata[sș]eaz[aă])$/i;
+
   function rawQuestion(el, root) {
+    const own = labelQuestion(el, root);
+    if ((el.getAttribute("type") || "").toLowerCase() === "file" && ACTION_LABEL.test(cleanQuestion(own))) {
+      const group = el.closest('[role="group"], fieldset');
+      const named = group ? groupQuestion(group, root) : "";
+      if (named && !ACTION_LABEL.test(cleanQuestion(named))) return named;
+    }
+    return own;
+  }
+
+  function labelQuestion(el, root) {
     const doc = el.ownerDocument;
     if (el.id) {
       const byFor = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
@@ -387,6 +401,23 @@
   }
 
   // Every field of the form, in page order.
+  // A native <select> of dial codes ("🇷🇴 +40") beside a telephone input, in
+  // the same group: the phone field's own country picker, set with it.
+  const DIAL = /\+\s?\d{1,4}\b/;
+  function dialPickerOf(input) {
+    const group = input.closest('.input-group, fieldset, [class*="phone" i]') || input.parentElement;
+    const select = group?.querySelector("select");
+    if (!select || select === input) return null;
+    const opts = [...select.options].filter((o) => squash(o.textContent));
+    if (opts.length < 2 || opts.filter((o) => DIAL.test(o.textContent)).length < opts.length * 0.6) return null;
+    return select;
+  }
+  function isDialPicker(select, root) {
+    const group = select.closest('.input-group, fieldset, [class*="phone" i]') || select.parentElement;
+    const tel = group?.querySelector('input[type="tel"]');
+    return !!tel && root.contains(tel) && dialPickerOf(tel) === select;
+  }
+
   function discover(root = formRoot()) {
     registry.clear();
     const fields = [];
@@ -394,6 +425,7 @@
 
     for (const el of root.querySelectorAll(CANDIDATES)) {
       if (grouped.has(el) || !eligible(el)) continue;
+      if (el.tagName === "SELECT" && isDialPicker(el, root)) continue;
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute("type") || "").toLowerCase();
 
@@ -724,6 +756,20 @@
       const codeKept = digits(dial).endsWith(code) || digits(el.value).startsWith(code);
       return result(entry, codeKept && digits(el.value).endsWith(digits(number)), { code: dial });
     }
+    const picker = code ? dialPickerOf(el) : null;
+    if (picker) {
+      const option = [...picker.options].find((o) => digits(o.textContent.match(DIAL)?.[0]) === code);
+      if (option) {
+        picker.value = option.value;
+        picker.dispatchEvent(new Event("input", { bubbles: true }));
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      typeValue(el, number);
+      leave(el);
+      await settle();
+      const codeKept = !!option && picker.value === option.value;
+      return result(entry, codeKept && digits(el.value) === digits(number), { code: option ? squash(option.textContent) : null });
+    }
     typeValue(el, full);
     leave(el);
     await settle();
@@ -922,7 +968,7 @@
   const ALREADY =
     /you('ve| have) already applied|already (submitted|sent) (an |your )?application|already applied (for|to) this|ai aplicat deja|a[tț]i aplicat deja|aplicat deja la acest|sie haben sich bereits beworben/i;
   const CLOSED =
-    /no longer accepting applications|(this|the) (job|position|posting|role|vacancy) (is no longer (available|open|active)|has (been )?(closed|expired|filled|removed))|job (posting )?(not found|no longer exists|has expired)|position (has been )?filled|(applications|posting) (are |is )?(now )?closed|anun[tț]ul (a expirat|nu mai este (activ|disponibil))|postul nu mai este disponibil|nu mai (accept[aă]|prime[sș]te) (aplic[aă]ri|candidaturi)|stelle ist (nicht mehr|bereits) (verf[uü]gbar|besetzt)/i;
+    /no longer accepting applications|(this|the) (job|position|posting|role|vacancy)( you('re| are) looking for)? (is no longer (available|open|active)|has (been )?(closed|expired|filled|removed))|job (posting )?(not found|no longer exists|has expired)|position (has been )?filled|(applications|posting) (are |is )?(now )?closed|anun[tț]ul (a expirat|nu mai este (activ|disponibil))|postul nu mai este disponibil|nu mai (accept[aă]|prime[sș]te) (aplic[aă]ri|candidaturi)|stelle ist (nicht mehr|bereits) (verf[uü]gbar|besetzt)/i;
   const CODE_FIELD = /one[- ]?time|\botp\b|verification code|security code|confirmation code|6[- ]digit|cod(ul)? de (verificare|confirmare|securitate)/i;
   const CODE_TEXT =
     /we('ve| have)? (sent|emailed|texted) (you )?(a |an )?(\d[- ]digit |verification |one[- ]time |security )?code|enter the (\d[- ]digit |verification )?code|check your (email|phone) for a code|am trimis un cod|introdu(ce[tț]i)? codul/i;

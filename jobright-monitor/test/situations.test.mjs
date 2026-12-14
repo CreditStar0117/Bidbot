@@ -17,6 +17,7 @@ const CASES = [
   ["already-ro.html", "already-applied", /Ai aplicat deja/],
   ["closed.html", "closed", /no longer accepting applications/],
   ["closed-ro.html", "closed", /anunțul a expirat/i],
+  ["closed-looking-for.html", "closed", /job you are looking for is no longer open/i],
   ["guest.html", null],
   ["invisible-check.html", null],
   ["german.html", null]

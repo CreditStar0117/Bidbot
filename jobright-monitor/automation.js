@@ -471,6 +471,12 @@ export function applyTarget(found, postingUrl) {
     }
   }
   if (found?.kind === "board") return { kind: "board", host: postingHost, url: found.url || postingUrl, email: null };
+  // The posting needs the person first (sign in, unlock, phone): it applies
+  // on the board, and the locator sends it to Needs you with this reason.
+  if (found?.kind === "person") {
+    const need = found.need === "signin" ? "signin" : "no-form";
+    return { kind: "person", host: postingHost, url: postingUrl, email: null, need, reason: String(found.reason || "") };
+  }
   return { kind: "unknown", host: postingHost, url: postingUrl, email: null };
 }
 

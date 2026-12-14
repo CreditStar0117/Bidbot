@@ -84,6 +84,10 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
   - LinkedIn and Indeed are never followed.
 
   Add `all_frames` and host permissions to the manifest. Verify with one saved posting per board: each reaches its form or email, and an iframe-embedded Greenhouse form is filled inside its frame.
+
+  Status: saved postings from RemJobs, BestJobs, Glassdoor, eJobs, Jobgether, Hipo, Dice, BuiltIn, DevJob.ro and FirstEngineer pass in `test/saved-pages.test.mjs`. Each one reaches its form, its board's Apply, or Needs you with the reason (sign in, unlock, apply by phone). Still open:
+  - the Jobright and Himalayas postings: both showed a security check when opened, and BidBot does not answer those;
+  - an iframe-embedded Greenhouse form saved from an employer's page. The frame case passes only on a built fixture (`test/locator.test.mjs`).
 - [x] 8.5 Detecting each situation in design decision 14: sign-in, account required, challenge, verification code, assessment, already applied, closed, excluded site, language. Verify with one fixture per situation: each is reported with its reason, and nothing on the page is clicked.
 
 ## 9. Answer engine (phase 3)
@@ -129,11 +133,17 @@ Passing means:
 Within a wave, 7.2's counts set the order.
 
 - [ ] 10.1 Greenhouse (boards, job-boards, embeds) and Lever.
+
+  Saved so far: Greenhouse's and Lever's form, confirmation and closed pages. Still needed:
+  - the already-applied pages, which a site shows only after an application;
+  - Greenhouse's dropdowns and phone widget, which need the live page.
 - [ ] 10.2 Ashby, Workable and SmartRecruiters.
 - [ ] 10.3 Wave 2: Teamtailor, Recruitee, Personio, BambooHR, Breezy and JOIN.
 - [ ] 10.4 Wave 3: board-native apply on eJobs, BestJobs, Hipo, DevJob.ro and Dice, and on Jobright and Himalayas where they have their own flow, including each one's sign-in detection.
 - [ ] 10.5 Wave 4: Workday, iCIMS, Oracle/Taleo and SuccessFactors. The person signs in once, the session is reused, and Workday's multi-step forms are walked. Also verify on a fixture tenant: after the sign-in page turns into the form, the job continues without a second Needs-you entry.
-- [ ] 10.6 The engine alone on a host with no adapter. Verify on two fixture forms from sites without an adapter: filled, waiting for Approve, never submitted on its own.
+- [x] 10.6 The engine alone on a host with no adapter. Verify on two fixture forms from sites without an adapter: filled, waiting for Approve, never submitted on its own.
+
+  Verified in `test/saved-pages.test.mjs` on two saved forms: Vistulo's own form and a Lever form (Lever has no adapter yet).
 
 ## 11. Submission, queue, receipts and views (phase 3)
 

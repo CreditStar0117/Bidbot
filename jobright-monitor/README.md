@@ -596,7 +596,9 @@ tab, with the reason: a sign-in, an account to create, a challenge, a
 verification code, an assessment, a form in a language BidBot does not read,
 a question it has no allowed answer for, a validation error, a value the site
 did not keep, no submit control, no confirmation, no application form, an
-apply-by-email posting, or a final check that failed.
+apply-by-email posting, a board that asks you to sign in or unlock the job
+before it shows an Apply ("Sign in to apply", "Unlock to apply"), a job that
+takes applications by phone, or a final check that failed.
 
 - **Continue** goes on from where the job stopped. A question gets an answer
   box; with **Remember for later forms** ticked (the default) the answer is
@@ -638,6 +640,12 @@ each one with its outcome.
 The engine fills any form on its own; an adapter tells it only what it cannot
 guess for one site, and lets that site start automatic. An adapter ships only
 when the site's saved pages pass.
+
+Pages already saved from real sites, with scripts and personal details
+removed, are in `test/fixtures/apply/`: one posting per board under
+`postings/`, Greenhouse's and Lever's form, confirmation and closed pages, and
+an employer's own form under `vistulo/`. Each file's first comment says where
+it came from. `test/saved-pages.test.mjs` runs on them.
 
 1. Save every step of the site's form, its confirmation, and its
    already-applied and closed pages under `test/fixtures/apply/<site>/`, with
@@ -1157,7 +1165,7 @@ to `0` — it is the only place the threshold appears.
 | `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
 | `icons/bidbot-128.png` | The run notifications' icon |
 | `pagecheck.js`   | Loaded first in every board's tab: tells a challenge page or a sign-in wall from results, without touching the page |
-| `applylink.js`   | Loaded in every board's tab: finds a posting's Apply control and what it does (on the board, a link out, an email) |
+| `applylink.js`   | Loaded in every board's tab: finds a posting's Apply control and what it does (on the board, a link out, an email, or something only you can do: sign in, unlock, phone) |
 | `applicant.js`   | Applicant details, stored answers and application preferences on a profile: reading, checking, the values never sent to OpenAI |
 | `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |

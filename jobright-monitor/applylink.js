@@ -1,5 +1,6 @@
 // Where does this posting apply? On the board, through a link out to the
-// employer's or an ATS's site, or by email.
+// employer's or an ATS's site, or by email; or nowhere until the person acts
+// (signs in, unlocks the posting, phones).
 //
 // Loaded into every board's tab beside pagecheck.js. The worker asks it once
 // the description is read (FIND_APPLY); the answer goes into the run history,
@@ -17,7 +18,24 @@
   // What an Apply control says, in English, Romanian and the EU boards'
   // other languages. Matched against the whole of a short control's text.
   const APPLY_TEXT =
-    /^\s*(easy |quick )?(apply|applied)( now| here| online| today)?( for (this|the) (job|position|role))?( on (the )?(company|employer)('s)? (site|website|page))?( externally)?\s*[›»→↗]?\s*$|^\s*(aplic[aă]|aplica)( acum| rapid| la job| pe site(ul)? (companiei|angajatorului))?\s*$|^\s*(trimite|trimiteți|trimiteti) (cv|cv-ul)( tau| dvs)?\s*$|^\s*candideaz[aă]( acum)?\s*$|^\s*(jetzt )?bewerben\s*$|^\s*postuler\s*$/i;
+    /^\s*(easy |quick )?(apply|applied)( now| here| online| today)?( (for|to) (this|the) (job|position|role|vacancy))?( on [^.]{1,40}?(['’]s)? (site|website|page|careers? (site|page)))?( externally)?\s*[›»→↗]?\s*$|^\s*(aplic[aă]|aplica)( acum| rapid| extern| la job| pe site(ul)? (companiei|angajatorului))?\s*$|^\s*(trimite|trimiteți|trimiteti) (cv|cv-ul)( tau| dvs)?\s*$|^\s*candideaz[aă]( acum)?\s*$|^\s*(jetzt )?bewerben\s*$|^\s*postuler\s*$/i;
+
+  // Controls that say the person has to act before there is any form: sign
+  // in, pay to unlock the posting, or phone. What each one asks for goes to
+  // Needs you; none of them is ever pressed.
+  const PERSON_TEXT = [
+    [
+      /^\s*(sign|log) ?in to apply\s*$|^\s*(autentific[aă]-te|intr[aă] [iî]n cont)( ca s[aă]| pentru a)? aplic[aiă]\s*$/i,
+      "signin",
+      (label) => `the board asks you to sign in to apply ("${label}")`
+    ],
+    [/^\s*unlock to apply\s*$/i, "no-form", (label) => `the board asks you to unlock this job before applying ("${label}")`],
+    [
+      /^\s*apply by (tele)?phone\s*$|^\s*aplic[aă] (prin|la) telefon\s*$/i,
+      "no-form",
+      (label) => `this job takes applications by phone ("${label}")`
+    ]
+  ];
 
   // Words beside an address that make it the way to apply.
   const EMAIL_CONTEXT =
@@ -54,15 +72,56 @@
     return m ? decodeURIComponent(m[1]).trim() : null;
   }
 
+  const CONTROLS = 'a[href], button, [role="button"], input[type="submit"], input[type="button"]';
+  const withoutQuery = (url) => String(url || "").split(/[?#]/)[0];
+
+  // Apply links of other jobs: links on the board's own site, each to a
+  // different page than this one. One such link is the posting's own way in
+  // (a sign-in page, a redirect); two or more to different pages are a list
+  // of other jobs ("Similar jobs"), and are never this posting's Apply.
+  function otherJobs(list, doc) {
+    const here = withoutQuery(doc.baseURI);
+    let origin = null;
+    try {
+      origin = new URL(doc.baseURI).origin;
+    } catch {
+      return new Set();
+    }
+    const local = list.filter((el) => {
+      const href = el.getAttribute?.("href");
+      if (!href || /^(#|javascript:|mailto:)/i.test(href)) return false;
+      const url = absolute(href, doc);
+      try {
+        return url && new URL(url).origin === origin && withoutQuery(url) !== here;
+      } catch {
+        return false;
+      }
+    });
+    const pages = new Set(local.map((el) => withoutQuery(absolute(el.getAttribute("href"), doc))));
+    return pages.size >= 2 ? new Set(local) : new Set();
+  }
+
   // The Apply controls on the page, shown ones first.
   function controls(doc) {
-    const all = [
-      ...doc.querySelectorAll('a[href], button, [role="button"], input[type="submit"], input[type="button"]')
-    ].filter((el) => {
+    const all = [...doc.querySelectorAll(CONTROLS)].filter((el) => {
       const label = labelOf(el);
       return label.length <= 60 && APPLY_TEXT.test(label);
     });
-    return all.filter(shown).concat(all.filter((el) => !shown(el)));
+    const others = otherJobs(all, doc);
+    const own = all.filter((el) => !others.has(el));
+    return own.filter(shown).concat(own.filter((el) => !shown(el)));
+  }
+
+  // A shown control that asks the person for something first.
+  function personControl(doc) {
+    for (const el of doc.querySelectorAll(CONTROLS)) {
+      const label = labelOf(el);
+      if (label.length > 60 || !shown(el)) continue;
+      for (const [re, need, reason] of PERSON_TEXT) {
+        if (re.test(label)) return { kind: "person", need, reason: reason(label), label, url: doc.location?.href || null };
+      }
+    }
+    return null;
   }
 
   // An address offered as the way to apply: a mailto link or a written
@@ -97,6 +156,9 @@
       return { kind: "board", url: doc.location?.href || null, label: labelOf(el) };
     }
 
+    const person = personControl(doc);
+    if (person) return person;
+
     const email = applyEmail(doc);
     if (email) return { kind: "email", email };
     return { kind: "none", url: doc.location?.href || null };
@@ -106,7 +168,7 @@
   // never pressed.
   function press(doc = document) {
     const found = find(doc);
-    if (found.kind === "email" || found.kind === "none") return { pressed: false, ...found };
+    if (found.kind === "email" || found.kind === "none" || found.kind === "person") return { pressed: false, ...found };
     const el = controls(doc).find((c) => {
       const href = c.getAttribute?.("href") || "";
       return !/^mailto:/i.test(href) && !/(^|\.)(linkedin\.com|indeed\.[a-z.]+)(\/|$)/i.test(absolute(href, doc)?.replace(/^https?:\/\//, "") || "");
