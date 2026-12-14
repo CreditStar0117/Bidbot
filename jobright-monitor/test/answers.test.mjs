@@ -169,7 +169,7 @@ await test("9.2 a protected question with no stored answer returns none", () => 
 
 await test("9.2 details first, stored second; diversity declines; consents follow the preferences", () => {
   assert.equal(ask({ question: "First name" }).value, "Ana");
-  assert.deepEqual(ask({ question: "Phone", kind: "phone" }).value, { code: "+40", number: "711 222 333", full: "+40 711 222 333" });
+  assert.deepEqual(ask({ question: "Phone", kind: "phone" }).value, { code: "+40", number: "711 222 333", full: "+40 711 222 333", country: "Romania" });
   assert.deepEqual(ask({ question: "Current location", kind: "location" }).value, { city: "Bucharest", country: "Romania", text: "Bucharest, Romania" });
   assert.deepEqual([ask({ question: "Cum ai aflat de acest job?" }).value, ask({ question: "Cum ai aflat de acest job?" }).source], ["Job board", "stored"]);
   assert.equal(ask({ question: "Gender", kind: "select", options: ["Female", "Male", "I don't wish to answer"] }).value, "I don't wish to answer");

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<!-- Built for the tests, not saved from a site. Widget habits seen on the
+     live Greenhouse and Lever forms, rebuilt without their code:
+     - a place box that looks places up on keydown, shows them only on keyup,
+       and only while it has had a focus event (Lever, Greenhouse);
+     - a file box replaced by the upload: a progress bar, then the file's name
+       (Greenhouse);
+     - a "Country" dial-code combobox beside the phone (Greenhouse). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Site habits</title>
+  <style>[hidden] { display: none; } li { cursor: pointer; padding: 4px; }</style>
+</head>
+<body>
+  <form id="application-form">
+    <div class="field">
+      <label for="city">Location (City)</label>
+      <input id="city" type="text" role="combobox" aria-autocomplete="list" aria-controls="city-list" autocomplete="off">
+      <ul id="city-list" role="listbox" hidden></ul>
+    </div>
+
+    <div role="group" aria-labelledby="resume-label">
+      <div id="resume-label">Resume/CV</div>
+      <div class="box"><label for="resume">Attach</label><input id="resume" type="file" accept=".pdf,.docx"></div>
+    </div>
+
+    <fieldset class="phone-input">
+      <legend>Phone</legend>
+      <div class="phone-input__country">
+        <label for="country">Country</label>
+        <input id="country" type="text" role="combobox" aria-autocomplete="list" aria-controls="country-list" readonly>
+        <ul id="country-list" role="listbox" hidden>
+          <li role="option" data-dial="+1">United States +1</li>
+          <li role="option" data-dial="+1">Canada +1</li>
+          <li role="option" data-dial="+40">Romania +40</li>
+          <li role="option" data-dial="+44">United Kingdom +44</li>
+        </ul>
+      </div>
+      <div class="phone-input__phone">
+        <label for="phone">Phone</label>
+        <input id="phone" type="tel">
+      </div>
+    </fieldset>
+
+    <button type="submit">Submit application</button>
+  </form>
+
+  <script>
+    window.__events = [];
+    window.__chosen = {};
+    const PLACES = ["Cluj-Napoca, CJ, Romania", "Bucharest, B, Romania", "Berlin, BE, Germany"];
+
+    // The place box.
+    const city = document.getElementById("city");
+    const list = document.getElementById("city-list");
+    let focused = false;
+    let found = [];
+    city.addEventListener("focus", () => { focused = true; __events.push("focus"); });
+    city.addEventListener("blur", () => { focused = false; });
+    city.addEventListener("keydown", (e) => {
+      __events.push("keydown");
+      setTimeout(() => { found = PLACES.filter((p) => p.toLowerCase().startsWith(city.value.toLowerCase().slice(0, 4))); render(); }, 250);
+    });
+    city.addEventListener("input", () => { __events.push("input"); list.hidden = true; });
+    city.addEventListener("keyup", (e) => {
+      __events.push("keyup");
+      if (["Escape", "Tab", "Enter"].includes(e.code)) return;
+      list.dataset.open = focused ? "yes" : "no";
+      render();
+    });
+    function render() {
+      list.innerHTML = "";
+      if (list.dataset.open !== "yes") return;
+      for (const place of found) {
+        const li = document.createElement("li");
+        li.setAttribute("role", "option");
+        li.textContent = place;
+        li.addEventListener("mousedown", () => { city.value = place; __chosen.city = place; list.hidden = true; });
+        list.appendChild(li);
+      }
+      list.hidden = found.length === 0;
+    }
+
+    // The file box, replaced by its upload.
+    document.getElementById("resume").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      const box = document.querySelector('[aria-labelledby="resume-label"] .box');
+      box.innerHTML = '<div role="progressbar" aria-valuenow="0"></div>';
+      setTimeout(() => box.firstChild.setAttribute("aria-valuenow", "60"), 200);
+      setTimeout(() => { box.innerHTML = ""; const p = document.createElement("p"); p.textContent = file.name; box.appendChild(p); box.insertAdjacentHTML("beforeend", '<button type="button">Remove file</button>'); __chosen.file = file.name; }, 500);
+    });
+
+    // The dial-code combobox.
+    const country = document.getElementById("country");
+    const codes = document.getElementById("country-list");
+    country.addEventListener("mousedown", () => { codes.hidden = false; });
+    for (const li of codes.querySelectorAll("li")) {
+      li.addEventListener("click", () => { country.value = li.dataset.dial; __chosen.country = li.textContent; codes.hidden = true; });
+    }
+  </script>
+</body>
+</html>
