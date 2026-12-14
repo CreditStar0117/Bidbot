@@ -35,6 +35,10 @@ function main() {
   // structured data holds the same description and stands in if it is gone.
   const DESCRIPTION = '[id^="job-post-body-"]';
   const STRUCTURED_DATA = 'script[type="application/ld+json"]';
+  // The work type ("Remote", "Remote or Hybrid", "In-Office or Remote") sits
+  // beside this icon, on the card and in the posting's header. The posting's
+  // is the first on its page; the related jobs below carry their own.
+  const WORKPLACE_ICON = '[class*="fa-house-building"]';
 
   // Keep in step with MAX_ITEMS in content.js, sidepanel.js and MAX_STORED in
   // background.js — how many new jobs a run collects.
@@ -76,6 +80,10 @@ function main() {
       href,
       staleTitleClass: false,
       staleCompanyClass: false,
+      // The work type beside the house icon: "Remote", "Remote or Hybrid",
+      // "In-Office or Remote". Built In's remote search lists all three; the
+      // worker keeps only plain remote.
+      workplace: BidbotWorkplace.labelsIn(card),
       key: href || `${title}␟${company}`,
       foundAt: new Date().toISOString()
     };
@@ -295,6 +303,10 @@ function main() {
       descriptionHtml: el ? el.outerHTML : null,
       descriptionText: el ? textOf(el) : null,
       descriptionFound: !!el,
+      workplace: [
+        ...BidbotWorkplace.labelNear(document.querySelector(WORKPLACE_ICON)),
+        ...BidbotWorkplace.structured()
+      ],
       staleDetailClass: !block && !!el
     };
   }

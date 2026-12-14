@@ -8,13 +8,18 @@
 //   .job-card                                        the card
 //     [data-testid="b2c-job-card-title-link"]        title, link /user/locuri-de-munca/<slug>/<id>
 //     .job-card-content-middle__info--darker         company
-//   a.jobs-list-paginator__button--next              the next page (/locuri-de-munca/<q>/paginaN)
+//   a.jobs-list-paginator__button--next              the next page (/locuri-de-munca/remote/<q>/paginaN)
+//
+// The search opened is eJobs' remote list (/locuri-de-munca/remote/<q>, see
+// background.js); its cards carry no work type.
 //
 // A page is scrolled until no more cards render, read, and then Next is
 // pressed. eJobs is a Nuxt app, so that is an in-page navigation and this
 // script carries on in the same tab.
 //
-// A posting's description is .jobs-show-main-description__content.
+// A posting's description is .jobs-show-main-description__content. Its
+// summary rows each name themselves in a title attribute; "Mod de lucru"
+// (work mode) holds Remote, Hibrid or La birou.
 //
 // Wrapped in a function so injecting it again cannot redeclare anything.
 
@@ -24,8 +29,23 @@
     title: '[data-testid="b2c-job-card-title-link"]',
     company: ".job-card-content-middle__info--darker",
     place: ".job-card-content-middle__info:not(.job-card-content-middle__info--darker)",
-    next: "a.jobs-list-paginator__button--next"
+    next: "a.jobs-list-paginator__button--next",
+    summary: ".jobs-show-main-summaries__summary",
+    summaryName: ".jobs-show-main-summaries__summary-prop[title]",
+    summaryValue: ".jobs-show-main-summaries__summary-value"
   };
+
+  // The posting's "Mod de lucru" row ("Work mode" on the English site), as
+  // labels: "Remote", "Hibrid", "Remote, Hibrid".
+  function ejobsWorkMode() {
+    for (const row of document.querySelectorAll(EJOBS.summary)) {
+      const name = row.querySelector(EJOBS.summaryName)?.getAttribute("title") || "";
+      if (!/mod de lucru|work(?:ing)? mode|workplace/i.test(name)) continue;
+      const value = BidbotEuKit.textOf(row.querySelector(EJOBS.summaryValue) || row);
+      return value ? [value] : [];
+    }
+    return [];
+  }
 
   const EJOBS_SCROLL_GAP_MS = 900;
   const EJOBS_PAGE_WAIT_MS = 15000;
@@ -94,7 +114,8 @@
         ".jobs-show-main-description__content",
         ".jobs-show-main-description",
         ".job-description-page__slide-main"
-      ]
+      ],
+      workplace: ejobsWorkMode
     }
   });
 })();

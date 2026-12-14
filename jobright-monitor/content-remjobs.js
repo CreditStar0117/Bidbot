@@ -3,9 +3,13 @@
 //
 // RemJobs' search is its home page, filled from a public JSON API, 15 a page:
 //
-//   GET /api/jobs?q=<q>&region=europe&page=<n>
-//     -> { rows: [{ id, title, company: { slug, name }, city, cc, closed }],
+//   GET /api/jobs?q=<q>&region=europe&workplace=remote&page=<n>
+//     -> { rows: [{ id, title, company: { slug, name }, city, cc, closed,
+//                   workplace: "remote" | "hybrid" | "onsite" | "unknown" }],
 //          page: { page, pages } }
+//
+// workplace=remote is its remote filter; each row's own workplace goes along
+// with the card as well.
 //
 // A row carries no link. A posting is /job/<company slug>/<title slug>-<id>,
 // so the link is built that way — or taken from the page when the same job
@@ -34,7 +38,7 @@
 
     async *pages(ctx) {
       for (let page = 1; page <= ctx.maxPages && ctx.active(); page++) {
-        const params = new URLSearchParams({ q: ctx.search, region: "europe", page: String(page) });
+        const params = new URLSearchParams({ q: ctx.search, region: "europe", workplace: "remote", page: String(page) });
         const data = await BidbotEuKit.getJson(`${location.origin}/api/jobs?${params}`);
         if (!Array.isArray(data?.rows)) return;
 
@@ -48,7 +52,8 @@
               onPage.get(row.id) ||
               `${location.origin}/job/${encodeURIComponent(row.company?.slug || "company")}/` +
                 `${BidbotEuKit.slug(row.title, "job")}-${row.id}`,
-            location: [row.city, row.cc].filter(Boolean).join(", ")
+            location: [row.city, row.cc].filter(Boolean).join(", "),
+            workplace: row.workplace || null
           }));
 
         if (!ctx.autoScroll || page >= (Number(data.page?.pages) || 0)) return;

@@ -2,6 +2,11 @@
 // and persists everything the panel streams so the panel can be reopened
 // without losing the list.
 
+// Remote only. Defines globalThis.BidbotWorkplace; the same file is injected
+// first into every board's tab, so the scripts there collect what the rules
+// here read. See the "Remote only" section below.
+import "./workplace.js";
+
 const ORIGINS = ["https://jobright.ai", "https://www.jobright.ai"];
 const TARGET = `${ORIGINS[0]}/jobs/recommend`;
 const RECOMMEND_PATTERNS = ORIGINS.map((o) => `${o}/jobs/recommend*`);
@@ -15,6 +20,12 @@ const RECOMMEND_PATTERNS = ORIGINS.map((o) => `${o}/jobs/recommend*`);
 // recommend page has no search term at all — it is personalized, not typed).
 // A blank search falls back to the same "data engineer" the URL used to be
 // hardcoded to.
+//
+// Only remote jobs are fetched. Every board that can filter its own search to
+// remote is asked to here (or, for the boards read through an API, in its
+// content script); BestJobs, DevJob and Jobright cannot be, and every board's
+// results are checked again against what the card and the posting say — see
+// "Remote only" below.
 const DEFAULT_SEARCH_TITLE = "data engineer";
 
 function diceSearchUrl(title) {
@@ -57,7 +68,10 @@ function himalayasSearchUrl(title) {
   return `https://himalayas.app/jobs/countries/united-states/${slug}`;
 }
 
-// Built In's remote search, narrowed to jobs open in the United States.
+// Built In's remote search, narrowed to jobs open in the United States. Its
+// "Fully Remote" filter also lists jobs that offer remote beside hybrid or
+// office work ("Remote or Hybrid", "In-Office or Remote"); the worker drops
+// those by the label on the card.
 function builtinSearchUrl(title) {
   const search = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
   const params = new URLSearchParams({ search, country: "USA", allLocations: "true" });
@@ -101,34 +115,46 @@ const searchSlug = (title) =>
     .replace(/^-+|-+$/g, "") || "data-engineer";
 
 // BestJobs' Romania list for the keyword. content-bestjobs.js reads the jobs
-// from the API behind that list.
+// from the API behind that list. BestJobs has no remote filter to ask for:
+// each job carries its work mode, and the hybrid and on-site ones are dropped
+// in the worker.
 function bestjobsSearchUrl(title) {
   return `https://www.bestjobs.eu/en/jobs-in-romania?${new URLSearchParams({ keyword: searchTitleOf(title) })}`;
 }
 
 // DevJob has no search page to open: content-devjob.js reads every live job
-// from its public feed and keeps the ones whose title matches.
+// from its public feed and keeps the ones whose title matches. Each carries
+// its workplace (remote, hybrid or office), which the worker filters on.
 const DEVJOB_HOME = "https://devjob.ro/";
 
+// eJobs' remote list: "remote" stands where a city would in the path, the
+// same page its "Remote (de acasă)" filter opens.
 function ejobsSearchUrl(title) {
-  return `https://www.ejobs.ro/locuri-de-munca/${searchSlug(title)}`;
+  return `https://www.ejobs.ro/locuri-de-munca/remote/${searchSlug(title)}`;
 }
 
+// Hipo's search with its "Remote" work filter: the page its filter form
+// redirects to.
 function hipoSearchUrl(title) {
-  return `https://www.hipo.ro/locuri-de-munca/cautajob/Toate-Domeniile/Toate-Orasele/${searchSlug(title)}`;
+  return `https://www.hipo.ro/locuri-de-munca/cautajobfiltre/Toate-Domeniile/Toate-Orasele/Remote/${searchSlug(title)}`;
 }
 
-// RemJobs' search is its home page; region=europe is the same filter its own
-// panel sets.
+// RemJobs' search is its home page; region=europe and workplace=remote are the
+// same filters its own panel sets.
 function remjobsSearchUrl(title) {
-  return `https://www.remjobs.works/?${new URLSearchParams({ q: searchTitleOf(title), region: "europe" })}`;
+  return `https://www.remjobs.works/?${new URLSearchParams({ q: searchTitleOf(title), region: "europe", workplace: "remote" })}`;
 }
 
+// remote=remote is FirstEngineer's "On-site, hybrid or remote" filter.
 function firstengineerSearchUrl(title) {
-  return `https://firstengineer.work/jobs?${new URLSearchParams({ q: searchTitleOf(title) })}`;
+  return `https://firstengineer.work/jobs?${new URLSearchParams({ q: searchTitleOf(title), remote: "remote" })}`;
 }
 
 const EU_KIT = "content-eu-kit.js";
+
+// Loaded into every board's tab before the board's own script(s): the
+// work-type vocabulary the scripts read cards and postings with.
+const WORKPLACE_SCRIPT = "workplace.js";
 
 // Only the searchable boards with a search page take the title in the url;
 // Jobright's, Greenhouse's and DevJob's are fixed.
@@ -748,10 +774,11 @@ async function ensureContentScript(tabId, { attempts = 5, gapMs = 300, signal, s
     try {
       // Every content script no-ops on re-injection, so injecting a tab that
       // already has one costs nothing and cannot double up the stream. An EU
-      // board's script is two files, the shared kit first.
+      // board's script is two files, the shared kit first; every board's is
+      // preceded by the work-type reader they all share.
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: false },
-        files: [].concat(script)
+        files: [WORKPLACE_SCRIPT, ...[].concat(script)]
       });
     } catch (err) {
       lastError = err; // navigated mid-inject, or not an injectable page
@@ -822,6 +849,7 @@ let saveEnabled = true;
 let visitedCount = 0;
 let savedCount = 0;
 let skippedCount = 0; // company already applied to or taken this run, so never fetched
+let notRemoteCount = 0; // hybrid or on-site, by its card or its posting — see "Remote only"
 let generatedCount = 0;
 let feedTabId = null; // the recommendations tab, used as the detail tabs' opener
 
@@ -969,6 +997,43 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 resumeRun();
 
 // ---------------------------------------------------------------------------
+// Remote only
+//
+// Only remote jobs are bid on. The boards' own searches ask for remote where
+// they can, but none of them can be taken at its word: Jobright's feed is
+// whatever its recommendations are, BestJobs and DevJob have no filter at all,
+// and Built In's "Fully Remote" lists "Remote or Hybrid" too. So every job is
+// checked twice, against what the board says (workplace.js has the rules):
+//
+//   - its card, as it arrives: the work-type label the board printed on it
+//     (job.workplace), its title, its location. A card that says hybrid or
+//     on-site is dropped like a duplicate — never stored, never listed, never
+//     opened. That is most of them, and it costs nothing.
+//   - its posting, once read: the page's own work-type field and structured
+//     data (detail.workplace), and what the description requires ("3 days a
+//     week in the office"). A job that turns out not to be remote is shown as
+//     such and is neither written for nor saved.
+//
+// A job nothing speaks for either way is kept: it came from a remote search.
+// ---------------------------------------------------------------------------
+
+const Workplace = globalThis.BidbotWorkplace;
+
+const cardVerdict = (job) =>
+  Workplace.verdict({ labels: job.workplace, title: job.title, location: job.location });
+
+const postingVerdict = (job, detail) =>
+  Workplace.verdict({
+    labels: [...[].concat(job.workplace || []), ...[].concat(detail.workplace || [])],
+    title: job.title,
+    location: job.location,
+    description: detail.descriptionText
+  });
+
+// What the panel shows for a job dropped at its posting.
+const notRemoteOf = (verdict) => ({ workplace: verdict.workplace, via: verdict.via, text: verdict.text });
+
+// ---------------------------------------------------------------------------
 // Stage one: the duplicate filter
 //
 // Every card the feed finds is a candidate. The collector is asked about it
@@ -1073,6 +1138,17 @@ async function drainChecks() {
       }
 
       const job = checkQueue.shift();
+
+      // Hybrid or on-site by its own card. Asked before anything else: it
+      // needs no collector and no claim, and a job that is not remote must
+      // not hold its company against one that is.
+      const card = cardVerdict(job);
+      if (card.remote === false) {
+        notRemoteCount++;
+        console.log(`[jobright] not remote (${card.workplace}, ${card.via} "${card.text}"): ${job.title} — ${job.company || "?"}`);
+        queueStatus();
+        continue;
+      }
 
       // This company is already spoken for in this run. Asked first, because
       // it holds with saving off and with the collector down.
@@ -1182,6 +1258,7 @@ function queueStatus(extra = {}) {
       visited: visitedCount,
       saved: savedCount,
       skipped: skippedCount,
+      notRemote: notRemoteCount,
       accepted: acceptedCount,
       checking: checkQueue.length,
       collectorDown,
@@ -1234,9 +1311,20 @@ async function drain() {
           : { ok: false, error: err?.message || String(err) };
       }
 
+      // Remote only, once more on the posting itself. A job that turns out
+      // hybrid or on-site is reported and goes no further: no resume is
+      // written for it and nothing is sent.
+      if (detail.ok && !detail.isLinkedIn) {
+        const posting = postingVerdict(job, detail);
+        if (posting.remote === false) {
+          detail.notRemote = notRemoteOf(posting);
+          notRemoteCount++;
+        }
+      }
+
       // Only non-LinkedIn jobs are saved — a LinkedIn origin ends the pass at
       // the closed tab, with nothing read and nothing sent.
-      if (saveEnabled && detail.ok && !detail.isLinkedIn) {
+      if (saveEnabled && detail.ok && !detail.isLinkedIn && !detail.notRemote) {
         queueStatus({ current: `${job.title} — writing resume` });
         const profile = await getProfile();
         detail.resume = await generateResume(profile, detail, signal);
@@ -2738,6 +2826,7 @@ async function handle(msg) {
       visitedCount = 0;
       savedCount = 0;
       skippedCount = 0;
+      notRemoteCount = 0;
       generatedCount = 0;
       await clearJobs();
 

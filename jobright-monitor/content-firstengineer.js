@@ -4,10 +4,13 @@
 //
 // Results are rendered on the server, 25 to a page:
 //
-//   /jobs?q=<q>[&page=<n>]
+//   /jobs?q=<q>&remote=remote[&page=<n>]
 //   article.c                        the card
 //     h3 a[href^="/job/"]            title, link /job/<slug>-<id>
 //     .m                             "Company · Place · posted today"
+//     span.tag                       level, work type ("Remote", "Hybrid"), …
+//
+// remote=remote is its work filter ("On-site, hybrid or remote").
 //   a[href*="page=<n+1>"]            the next page
 //
 // Every page is fetched and read as the server sent it. A posting carries its
@@ -26,7 +29,10 @@
         title: BidbotEuKit.textOf(link),
         company,
         href: BidbotEuKit.absolute(link.getAttribute("href"), base),
-        location: place
+        location: place,
+        workplace: [...card.querySelectorAll("span.tag")]
+          .map((tag) => BidbotEuKit.textOf(tag))
+          .filter((text) => BidbotWorkplace.isLabel(text))
       });
     }
     return cards;
@@ -46,7 +52,7 @@
 
     async *pages(ctx) {
       for (let page = 1; page <= ctx.maxPages && ctx.active(); page++) {
-        const params = new URLSearchParams({ q: ctx.search });
+        const params = new URLSearchParams({ q: ctx.search, remote: "remote" });
         if (page > 1) params.set("page", String(page));
         const url = `${location.origin}/jobs?${params}`;
         const doc = await BidbotEuKit.getDocument(url);

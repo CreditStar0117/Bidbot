@@ -90,6 +90,9 @@ function main() {
       href,
       staleTitleClass: false,
       staleCompanyClass: false,
+      // "Remote" on the card's place line ("Remote • Today"). The search
+      // already asks for remote; the worker drops what says otherwise.
+      workplace: BidbotWorkplace.labelsIn(card),
       key: href || `${title}␟${company}`,
       foundAt: new Date().toISOString()
     };
@@ -299,6 +302,8 @@ function main() {
       descriptionHtml: el ? el.outerHTML : null,
       descriptionText: el ? textOf(el) : null,
       descriptionFound: !!el,
+      // jobLocationType TELECOMMUTE in the posting's structured data.
+      workplace: BidbotWorkplace.structured(),
       // The class matched, or the structured data had to stand in.
       staleDetailClass: !block && !!el
     };

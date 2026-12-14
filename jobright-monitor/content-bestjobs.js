@@ -6,14 +6,19 @@
 // the tab:
 //
 //   GET /api/proxy/v2/jobs?limit=24&locale=en&keyword=<q>&location[]=romania[&cursor=<c>]
-//     -> { items: [{ title, companyName, slug, locations: [{ name }] }], nextCursor }
+//     -> { items: [{ title, companyName, slug, locations: [{ name }],
+//                    workMode: "remote" | "hybrid" | "onsite" }], nextCursor }
+//
+// The API has no remote filter; workMode goes along with each card and the
+// worker drops the hybrid and on-site ones.
 //
 // The results page embeds its first 24 cards, in the same shape, in
 // __NEXT_DATA__ (props.pageProps.jobListCardsFromServer), and draws them as
 // cards; both are fallbacks for when the API does not answer.
 //
 // A posting is /en/job/<slug>. Its description is .job-description, and the
-// page's __NEXT_DATA__ carries the same text as job.description.
+// page's __NEXT_DATA__ carries the same text as job.description, and its work
+// mode as job.remote and job.partialRemote (hybrid).
 //
 // Wrapped in a function so injecting it again cannot redeclare anything.
 
@@ -51,12 +56,23 @@
 
     detail: {
       selectors: [".job-description"],
-      embedded: () => {
-        const script = document.getElementById("__NEXT_DATA__");
-        return script ? JSON.parse(script.textContent)?.props?.pageProps?.job?.description : null;
+      embedded: () => postingData()?.description,
+      // partialRemote is BestJobs' hybrid; neither flag is on-site.
+      workplace: () => {
+        const job = postingData();
+        if (!job) return [];
+        if (job.partialRemote === true) return ["hybrid"];
+        if (job.remote === true) return ["remote"];
+        if (job.remote === false) return ["onsite"];
+        return [];
       }
     }
   });
+
+  function postingData() {
+    const script = document.getElementById("__NEXT_DATA__");
+    return script ? JSON.parse(script.textContent)?.props?.pageProps?.job || null : null;
+  }
 
   // One API item (or embedded one) as a card.
   function fromItem(item) {
@@ -65,7 +81,8 @@
       title: item.title,
       company: item.companyName,
       href: `${location.origin}/en/job/${encodeURIComponent(item.slug)}`,
-      location: (item.locations || []).map((l) => l?.name).filter(Boolean).join(", ")
+      location: (item.locations || []).map((l) => l?.name).filter(Boolean).join(", "),
+      workplace: item.workMode || null
     };
   }
 
@@ -90,7 +107,9 @@
       cards.push({
         title: link.getAttribute("aria-label"),
         company: BidbotEuKit.textOf(box?.querySelector("span.truncate.font-semibold")),
-        href: BidbotEuKit.absolute(link.getAttribute("href"))
+        href: BidbotEuKit.absolute(link.getAttribute("href")),
+        // The card's work-mode line ("Remote").
+        workplace: BidbotWorkplace.labelsIn(box)
       });
     }
     return cards;

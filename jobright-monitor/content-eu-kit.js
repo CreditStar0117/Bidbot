@@ -11,10 +11,18 @@
 //   key, name        the SOURCES key in background.js, and a display name
 //   isListPage()     whether this tab is the board's results page
 //   pages(ctx)       an async generator yielding, page by page, arrays of
-//                    { title, company, href, location } — from the site's
-//                    API, from fetched result pages, or from the live page
-//   detail           { selectors: [...], embedded: () => html } — where the
-//                    description sits on a posting page
+//                    { title, company, href, location, workplace } — from the
+//                    site's API, from fetched result pages, or from the live
+//                    page. `workplace` is what the board says about where the
+//                    work is done ("remote", "hybrid", "office", a card's
+//                    "Remote" tag), when it says anything
+//   detail           { selectors: [...], embedded: () => html,
+//                      workplace: () => labels } — where the description
+//                    sits on a posting page, and where its work type does
+//
+// Only remote jobs are wanted: each board's search asks for them where it can,
+// and the worker drops a card or posting that says hybrid or on-site
+// (workplace.js, loaded before this file).
 //
 // The kit owns everything else: the limits, the title match, the paging loop,
 // and reading a description with fallbacks when a board's markup moves.
@@ -266,6 +274,7 @@
         company: company || null,
         href,
         location: card.location ? String(card.location).trim() : null,
+        workplace: [].concat(card.workplace || []).map((w) => String(w).trim()).filter(Boolean),
         staleTitleClass: false,
         staleCompanyClass: false,
         key: href,
@@ -349,6 +358,16 @@
         await sleep(DETAIL_POLL_MS);
       }
 
+      // The posting's own work type, where the board shows one, and the
+      // structured data's remote flag.
+      let workplace = [];
+      try {
+        workplace = [].concat(adapter.detail?.workplace?.() || []);
+      } catch {
+        workplace = [];
+      }
+      workplace.push(...BidbotWorkplace.structured());
+
       return {
         ok: true,
         url: location.href,
@@ -356,6 +375,7 @@
         isLinkedIn: false,
         originHref: null,
         originText: adapter.name,
+        workplace: [...new Set(workplace.map(String).filter(Boolean))],
         descriptionHtml: hit ? hit.el.outerHTML : null,
         descriptionText: hit ? textOf(hit.el) : null,
         descriptionFound: !!hit,
