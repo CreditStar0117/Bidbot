@@ -7,6 +7,8 @@ import { APPLY_STATUSES, Store } from './db.js';
 import { excerpt } from './html.js';
 import { resumeHtml } from './resumeTemplate.js';
 import { FILED_KINDS, removeFiles, storeSubmission } from './storage.js';
+import { resumeDocx } from './docx.js';
+import path from 'node:path';
 
 const store = new Store(config.dbFile);
 
@@ -76,7 +78,8 @@ const pushRemoved = (ids, files) => {
 
 /** Paths a record points at, in the archive -- the .docx among them, so that
     deleting a record takes every file it made with it. */
-const filesOf = (record) => FILED_KINDS.map((kind) => record[`${kind}_path`]).filter(Boolean);
+const filesOf = (record) =>
+  [...FILED_KINDS.map((kind) => record[`${kind}_path`]), record.cover_docx_path].filter(Boolean);
 
 /* --- ingest ---------------------------------------------------------------- */
 
@@ -121,6 +124,8 @@ async function fileSubmission(id, { company, jobTitle, jobUrl, documents, date }
       isTaken: (candidate) => store.dirPathTaken(candidate),
     });
     store.dropDraft(id);
+    // Kept for the cover letter's Word copy, built when a form first asks.
+    store.setCoverSource(id, documents.cover || null);
     const record = store.markSaved(id, stored);
     console.log(`[saved] #${id} ${company} — ${jobTitle} -> ${stored.dir || 'nothing to file'}`);
     pushRecord(record);
@@ -619,6 +624,81 @@ app.get('/api/records/:id/file/:kind', (req, res) => {
   // A .docx is downloaded rather than displayed; the browser has no view for it.
   const disposition = /\.docx$/i.test(name) ? 'attachment' : 'inline';
   res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(name)}"`);
+  fs.createReadStream(file).pipe(res);
+});
+
+/* --- files for an application form ---------------------------------------------
+   GET /api/records/:id/files/{resume|cover}.{pdf|docx}
+
+   What BidBot uploads into an application form. The PDFs are the filed files,
+   byte for byte. A Word copy is for a form that will not take a PDF: the
+   resume's is written when the record is filed; the cover letter's is built
+   from the filed letter the first time one is asked for, and kept beside the
+   PDFs from then on. A record still waiting for review has nothing filed yet. */
+
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+const decodeEntities = (text) =>
+  text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;/g, "'")
+    .replace(/&amp;/g, '&');
+
+const escapeText = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The filed cover letter as paragraphs, for its Word copy. BidBot files the
+    letter as the text of a <textarea>; anything else is taken as markup. */
+function coverParagraphs(source) {
+  const box = /<textarea[^>]*>([\s\S]*?)<\/textarea>/i.exec(source);
+  if (!box) return source;
+  return decodeEntities(box[1])
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) => `<p>${escapeText(block).replace(/\n/g, '<br>')}</p>`)
+    .join('\n');
+}
+
+async function coverDocx(record) {
+  if (record.cover_docx_path && fs.existsSync(record.cover_docx_path)) return record.cover_docx_path;
+  const source = store.getCoverSource(record.id);
+  if (!source || !record.dir_path) return null;
+  const file = path.join(record.dir_path, 'cover.docx');
+  await fs.promises.writeFile(file, resumeDocx(coverParagraphs(source)));
+  store.setCoverDocx(record.id, file);
+  console.log(`[docx] #${record.id} cover.docx built in ${record.dir_path}`);
+  return file;
+}
+
+app.get('/api/records/:id/files/:name', async (req, res) => {
+  const want = /^(resume|cover)\.(pdf|docx)$/.exec(req.params.name);
+  if (!want) {
+    return res.status(400).json({ ok: false, error: 'ask for resume.pdf, resume.docx, cover.pdf or cover.docx' });
+  }
+  const [, kind, ext] = want;
+  const record = store.get(Number(req.params.id));
+  if (!record) return res.status(404).json({ ok: false, error: 'No such record' });
+  if (record.status !== 'saved') {
+    return res.status(409).json({ ok: false, status: record.status, error: `nothing is filed yet: the record is ${record.status}` });
+  }
+
+  let file = null;
+  try {
+    if (ext === 'pdf') file = record[`${kind}_path`];
+    else if (kind === 'resume') file = record.resume_docx_path;
+    else file = await coverDocx(record);
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: `could not build ${kind}.docx: ${error.message}` });
+  }
+  if (!file || !fs.existsSync(file) || path.extname(file).toLowerCase() !== `.${ext}`) {
+    return res.status(404).json({ ok: false, error: `this record has no ${kind}.${ext}` });
+  }
+
+  res.setHeader('Content-Type', ext === 'pdf' ? 'application/pdf' : DOCX_TYPE);
+  res.setHeader('Content-Length', fs.statSync(file).size);
+  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(path.basename(file))}"`);
   fs.createReadStream(file).pipe(res);
 });
 

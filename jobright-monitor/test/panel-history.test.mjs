@@ -25,6 +25,7 @@ const history = [
     reason: null,
     tokens: { prompt: 30000, completion: 12000, total: 42000 },
     capReached: [],
+    applyHosts: { "job-boards.greenhouse.io": 6, "jobs.lever.co": 3, email: 1 },
     pairs: [
       { step: 1, source: "ejobs", title: "software engineer", profile: "EU full stack", startedAt: at(8, 30), endedAt: at(8, 50), ...counts({ cards: 18, accepted: 9, duplicates: 4, generated: 9, regenerated: 1, saved: 8, held: 1, reasons: [{ kind: "held", title: "Backend Engineer", company: "Acme", reason: "Deloitte: 4 bullets, expected 5" }] }) },
       { step: 1, source: "ejobs", title: "backend engineer", profile: "EU full stack", startedAt: at(8, 50), endedAt: at(9, 5), ...counts({ cards: 7, accepted: 3, generated: 3, saved: 2, failed: 1, retries: 2, reasons: [{ kind: "failed", title: "Go Engineer", company: "Beta", reason: "HTTP 503 — overloaded — tried 4 times; left for a later run" }] }) },
@@ -51,6 +52,7 @@ try {
         summaries: items.map((li) => text(li.querySelector("summary"))),
         pairs: [...items[0].querySelectorAll(".run-pairs > li")].map(text),
         body: [...items[0].querySelectorAll(".run-body > p")].map(text),
+        hostSummary: text($("applyHostSummary")),
         empty: !$("runHistoryEmpty").hidden
       };
     }, history);
@@ -58,6 +60,8 @@ try {
     assert.match(r.summaries[0], /Morning EU done\s*10 saved, 1 held, Hipo blocked$/);
     assert.match(r.summaries[1], /Lunch missed\s*Chrome was closed or asleep/);
     assert.equal(r.pairs.length, 3);
+    assert.ok(r.body.includes("Saved jobs apply on: job-boards.greenhouse.io 6 · jobs.lever.co 3 · by email 1"), r.body.join("\n"));
+    assert.equal(r.hostSummary, "Saved jobs by where they apply, across these runs: job-boards.greenhouse.io 6 · jobs.lever.co 3 · by email 1");
     assert.match(r.pairs[0], /^Step 1 · eJobs · “software engineer” — EU full stack/);
     assert.match(r.pairs[0], /18 cards · 9 new · 4 already applied · 9 written · 1 written again · 8 saved · 1 held/);
     assert.match(r.pairs[0], /held · Backend Engineer \(Acme\): Deloitte: 4 bullets, expected 5/);

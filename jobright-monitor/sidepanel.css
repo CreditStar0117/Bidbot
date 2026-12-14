@@ -178,6 +178,10 @@ code {
 .tab[aria-selected="true"]:hover { border-bottom-color: var(--accent); }
 .tab:focus-visible { box-shadow: inset var(--ring); border-radius: 0; }
 
+/* Five settings sections: each takes the width its name needs, so none is
+   cut short at the panel's usual width. */
+#settingsTabs .tab { flex: 1 1 auto; padding-left: 5px; padding-right: 5px; }
+
 /* Each pane is its own column so the list inside can take the leftover
    height. Because that sets display:flex, the hidden pane needs saying
    explicitly — display:flex would otherwise beat [hidden]. */
@@ -698,6 +702,7 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
 .form input[type="password"],
 .form input[type="tel"],
 .form input[type="url"],
+.form input[type="email"],
 .form select,
 .form textarea {
   width: 100%;
@@ -933,3 +938,20 @@ a.job-title:hover { color: var(--accent); text-decoration: underline; }
   align-items: center;
 }
 .quality-grid .field-label { margin: 0; }
+
+/* Label beside its input; one pair per row. */
+.apply-grid {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  gap: 4px 8px;
+  align-items: center;
+}
+.apply-grid .field-label { margin: 0; }
+
+.seed-card {
+  border: 1px solid var(--accent, #2563eb);
+  border-radius: 8px;
+  padding: 8px 10px 10px;
+  margin-bottom: 12px;
+}
+.seed-card .form-section { margin-top: 0; }

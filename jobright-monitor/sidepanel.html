@@ -188,6 +188,10 @@
               aria-selected="false" aria-controls="subpane-profile" tabindex="-1">
         Profile
       </button>
+      <button id="subtab-applying" class="tab" role="tab"
+              aria-selected="false" aria-controls="subpane-applying" tabindex="-1">
+        Applying
+      </button>
       <button id="subtab-automation" class="tab" role="tab"
               aria-selected="false" aria-controls="subpane-automation" tabindex="-1">
         Automation
@@ -314,6 +318,131 @@
           Change the name and the whole board is open again.</p>
       </section>
 
+      <!-- What this profile applies with. Saved with the profile's Save. -->
+      <section id="subpane-applying" class="subpane" role="tabpanel" aria-labelledby="subtab-applying" hidden>
+        <div id="seedCard" class="seed-card" hidden>
+          <h3 class="form-section">Four common questions first</h3>
+          <p class="hint">Asked once for this profile, so the first application forms are not all
+            Needs you. Every answer can be changed below afterwards.</p>
+          <label class="field-label" for="seedHeard">How did you hear about this job?</label>
+          <input id="seedHeard" type="text" placeholder="e.g. Job board">
+          <label class="field-label" for="seedRelocation">Are you willing to relocate?</label>
+          <select id="seedRelocation">
+            <option value="">—</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+          <label class="field-label" for="seedWorkMode">How do you prefer to work?</label>
+          <select id="seedWorkMode">
+            <option value="">—</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On site</option>
+          </select>
+          <label class="field-label" for="seedStart">When could you start?</label>
+          <input id="seedStart" type="text" placeholder="e.g. 2 weeks after an offer">
+          <div class="controls">
+            <button id="seedSave" class="primary" type="button">Save answers</button>
+            <button id="seedSkip" type="button">Skip</button>
+          </div>
+          <p id="seedStatus" class="hint" hidden></p>
+        </div>
+
+        <h3 class="form-section">Applicant details</h3>
+        <p class="hint">Typed into application forms for this profile. Kept in this browser and sent
+          only to the form being filled and to your collector with the receipt — never to OpenAI.</p>
+        <div class="apply-grid">
+          <label class="field-label" for="apFirstName">First name</label>
+          <input id="apFirstName" type="text" autocomplete="off">
+          <label class="field-label" for="apMiddleName">Middle name</label>
+          <input id="apMiddleName" type="text" autocomplete="off">
+          <label class="field-label" for="apLastName">Last name</label>
+          <input id="apLastName" type="text" autocomplete="off">
+          <label class="field-label" for="apEmail">Email</label>
+          <input id="apEmail" type="email" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apPhoneCode">Phone dial code</label>
+          <input id="apPhoneCode" type="text" autocomplete="off" placeholder="+40">
+          <label class="field-label" for="apPhone">Phone number</label>
+          <input id="apPhone" type="tel" autocomplete="off" placeholder="without the dial code">
+          <label class="field-label" for="apStreet">Street</label>
+          <input id="apStreet" type="text" autocomplete="off">
+          <label class="field-label" for="apCity">City</label>
+          <input id="apCity" type="text" autocomplete="off">
+          <label class="field-label" for="apPostcode">Postcode</label>
+          <input id="apPostcode" type="text" autocomplete="off">
+          <label class="field-label" for="apState">County or state</label>
+          <input id="apState" type="text" autocomplete="off">
+          <label class="field-label" for="apCountry">Country</label>
+          <input id="apCountry" type="text" autocomplete="off">
+          <label class="field-label" for="apLinkedIn">LinkedIn</label>
+          <input id="apLinkedIn" type="url" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apGitHub">GitHub</label>
+          <input id="apGitHub" type="url" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apPortfolio">Portfolio</label>
+          <input id="apPortfolio" type="url" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="apNoticePeriod">Notice period</label>
+          <input id="apNoticePeriod" type="text" placeholder="e.g. 1 month">
+          <label class="field-label" for="apEarliestStart">Earliest start</label>
+          <input id="apEarliestStart" type="text" placeholder="e.g. 2 weeks after an offer">
+          <label class="field-label" for="apSalary">Salary expectation</label>
+          <input id="apSalary" type="text" placeholder="e.g. 85000 a year">
+          <label class="field-label" for="apSalaryCurrency">Currency</label>
+          <input id="apSalaryCurrency" type="text" placeholder="EUR">
+          <label class="field-label" for="apRelocation">Willing to relocate</label>
+          <select id="apRelocation">
+            <option value="">Not said</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+          <label class="field-label" for="apWorkMode">Work mode</label>
+          <select id="apWorkMode">
+            <option value="">Not said</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On site</option>
+          </select>
+        </div>
+        <label class="field-label" for="apWorkAuth">Authorised to work in</label>
+        <textarea id="apWorkAuth" rows="3" spellcheck="false" placeholder="EU: yes&#10;UK: no&#10;US: no"></textarea>
+        <label class="field-label" for="apSponsorship">Needs visa sponsorship in</label>
+        <textarea id="apSponsorship" rows="3" spellcheck="false" placeholder="EU: no&#10;US: yes"></textarea>
+        <p class="hint">One country or region per line, "name: yes" or "name: no". A form asking about a
+          country not listed goes to Needs you — these answers are never guessed.</p>
+        <label class="field-label" for="apLanguages">Languages</label>
+        <textarea id="apLanguages" rows="3" spellcheck="false" placeholder="English: C1&#10;Romanian: Native"></textarea>
+        <div class="apply-grid">
+          <label class="field-label" for="apGender">Gender</label>
+          <input id="apGender" type="text">
+          <label class="field-label" for="apEthnicity">Ethnicity</label>
+          <input id="apEthnicity" type="text">
+          <label class="field-label" for="apVeteran">Veteran status</label>
+          <input id="apVeteran" type="text">
+          <label class="field-label" for="apDisability">Disability</label>
+          <input id="apDisability" type="text">
+        </div>
+        <p class="hint">Voluntary diversity questions. "Prefer not to say" picks the form's own
+          decline option.</p>
+
+        <h3 class="form-section">Stored answers</h3>
+        <label class="field-label" for="storedAnswers">Questions you have answered</label>
+        <textarea id="storedAnswers" rows="8" spellcheck="false"
+                  placeholder="Q: How did you hear about us?&#10;A: Job board&#10;&#10;Q: Do you have a non-compete agreement?&#10;A: No"></textarea>
+        <p class="hint">A question asked the same way again is answered from here. Answering a question
+          under Needs you adds it, unless you untick "remember".</p>
+
+        <h3 class="form-section">Preferences</h3>
+        <label class="opt"><input id="generatedAnswers" type="checkbox">
+          Let ChatGPT answer open questions ("Why do you want to join us?") from the job and your resumes</label>
+        <label class="opt"><input id="attestation" type="checkbox">
+          Tick "I certify this application is true" for me</label>
+        <label class="opt"><input id="consentMarketing" type="checkbox">
+          Accept marketing emails from employers</label>
+        <label class="opt"><input id="consentTalentPool" type="checkbox">
+          Join employers' talent pools</label>
+        <p class="hint">The consent to process the application itself is always given. Each site's
+          mode — automatic, supervised or assist — is set in the Job bid pane.</p>
+      </section>
+
       <!-- Plans, their schedule and routing. Each plan is saved on its own
            with Save plan, so the profile's Save and Revert are hidden here. -->
       <section id="subpane-automation" class="subpane" role="tabpanel" aria-labelledby="subtab-automation" hidden>
@@ -410,6 +539,7 @@
           newest first. Open one for each step and title: what was found, written, saved, held or
           failed, and why.</p>
         <p id="runHistoryUnsent" class="hint warn" hidden></p>
+        <p id="applyHostSummary" class="hint" hidden></p>
         <ul id="runHistory" class="run-history"></ul>
         <p id="runHistoryEmpty" class="hint">No runs yet.</p>
       </section>

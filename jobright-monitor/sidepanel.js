@@ -741,11 +741,27 @@ manualGenerateEl.addEventListener("click", async () => {
 // with Style add, region with US and EU only; the rest are plain inputs and
 // textareas, read and written the same way.
 const QUALITY_FIELDS = ["qualityRoles", "qualityBullets", "qualitySkillLines", "qualityMinWords", "qualityBanned", "qualityHeadline"];
-const PROFILE_TEXT_FIELDS = ["apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant", ...QUALITY_FIELDS];
-const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, "model", "resumeStyle", "region"];
+// The Applying tab: the applicant's details and stored answers, all read and
+// written by value like the text fields (the two selects included), and the
+// preferences, which are checkboxes.
+const APPLY_TEXT_FIELDS = [
+  "apFirstName", "apMiddleName", "apLastName", "apEmail", "apPhoneCode", "apPhone",
+  "apStreet", "apCity", "apPostcode", "apState", "apCountry",
+  "apLinkedIn", "apGitHub", "apPortfolio", "apWorkAuth", "apSponsorship",
+  "apNoticePeriod", "apEarliestStart", "apSalary", "apSalaryCurrency",
+  "apRelocation", "apWorkMode", "apLanguages",
+  "apGender", "apEthnicity", "apVeteran", "apDisability", "storedAnswers"
+];
+const PROFILE_CHECK_FIELDS = ["generatedAnswers", "attestation", "consentMarketing", "consentTalentPool"];
+const CHECK_DEFAULTS = { generatedAnswers: true, attestation: false, consentMarketing: false, consentTalentPool: false };
+const PROFILE_TEXT_FIELDS = [
+  "apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant", ...QUALITY_FIELDS, ...APPLY_TEXT_FIELDS
+];
+const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, ...PROFILE_CHECK_FIELDS, "model", "resumeStyle", "region"];
 // Kept with the profile but not shown in the form: a Load sets them and a
-// Save sends them back unchanged.
-const CARRIED_FIELDS = ["template"];
+// Save sends them back unchanged. Site modes are set in the Job bid pane.
+const CARRIED_DEFAULTS = { template: "", siteModes: {}, applySeeded: false };
+const CARRIED_FIELDS = Object.keys(CARRIED_DEFAULTS);
 let carried = {};
 
 const CUSTOM_MODEL = "__custom__";
@@ -781,6 +797,7 @@ function readForm() {
     region: regionEl.value
   };
   for (const f of PROFILE_TEXT_FIELDS) out[f] = $(f).value;
+  for (const f of PROFILE_CHECK_FIELDS) out[f] = $(f).checked;
   out.apiKey = out.apiKey.trim();
   return { ...carried, ...out };
 }
@@ -799,8 +816,10 @@ function appendQualityNotes(parent, resume) {
 }
 
 function fillForm(profile) {
-  carried = Object.fromEntries(CARRIED_FIELDS.map((f) => [f, profile[f] ?? ""]));
+  carried = Object.fromEntries(CARRIED_FIELDS.map((f) => [f, profile[f] ?? CARRIED_DEFAULTS[f]]));
   for (const f of PROFILE_TEXT_FIELDS) $(f).value = profile[f] ?? "";
+  for (const f of PROFILE_CHECK_FIELDS) $(f).checked = profile[f] ?? CHECK_DEFAULTS[f];
+  syncSeedCard();
   setModelControls(profile.model ?? "");
   // A profile stored before regions existed bids on US boards, as the worker
   // reads it too.
@@ -818,7 +837,11 @@ function fillForm(profile) {
 const isDirty = () => {
   if (!savedProfile) return false;
   const now = readForm();
-  return PROFILE_FIELDS.some((f) => now[f] !== (savedProfile[f] ?? ""));
+  return PROFILE_FIELDS.some((f) =>
+    PROFILE_CHECK_FIELDS.includes(f)
+      ? now[f] !== (savedProfile[f] ?? CHECK_DEFAULTS[f])
+      : now[f] !== (savedProfile[f] ?? "")
+  );
 };
 
 // Save is only offered when there is something to save, and an unsaved edit
@@ -860,6 +883,47 @@ async function loadProfile() {
   renderProfileList(reply.profiles);
   noteProfileRegion(savedProfile);
 }
+
+// ---------------------------------------------------------------------------
+// The seed questions
+//
+// Asked once per profile, at the top of the Applying tab, so the first forms
+// are not all Needs you. Save answers and Skip both settle it: the answers go
+// to the details and stored answers below, and the card does not come back.
+// Unsaved edits elsewhere in the form are kept.
+// ---------------------------------------------------------------------------
+
+const seedCardEl = $("seedCard");
+const SEEDED_FIELDS = ["apRelocation", "apWorkMode", "apEarliestStart", "storedAnswers", "applySeeded"];
+
+function syncSeedCard() {
+  seedCardEl.hidden = !savedProfile || !!savedProfile.applySeeded;
+}
+
+async function settleSeed(answers) {
+  const status = $("seedStatus");
+  const reply = await send({ type: "SEED_APPLY", answers });
+  if (!reply.ok) {
+    status.hidden = false;
+    status.className = "hint warn";
+    status.textContent = `Could not save: ${reply.error}`;
+    return;
+  }
+  const edits = readForm();
+  savedProfile = reply.profile;
+  fillForm({ ...edits, ...Object.fromEntries(SEEDED_FIELDS.map((f) => [f, savedProfile[f]])) });
+  syncProfileButtons();
+}
+
+$("seedSave").addEventListener("click", () =>
+  settleSeed({
+    heard: $("seedHeard").value,
+    relocation: $("seedRelocation").value,
+    workMode: $("seedWorkMode").value,
+    earliestStart: $("seedStart").value
+  })
+);
+$("seedSkip").addEventListener("click", () => settleSeed({}));
 
 // ---------------------------------------------------------------------------
 // Test connection
@@ -998,6 +1062,7 @@ removeStyleEl.addEventListener("click", async () => {
 
 // Typing, picking a model, or switching to Custom… all re-evaluate.
 for (const f of PROFILE_TEXT_FIELDS) $(f).addEventListener("input", syncProfileButtons);
+for (const f of PROFILE_CHECK_FIELDS) $(f).addEventListener("change", syncProfileButtons);
 modelCustomEl.addEventListener("input", syncProfileButtons);
 modelEl.addEventListener("change", () => {
   modelCustomEl.hidden = modelEl.value !== CUSTOM_MODEL;
@@ -1479,6 +1544,8 @@ function historyItem(entry, focus) {
   for (const c of entry.capReached || []) {
     body.append(el("p", { className: "run-pair-flag", textContent: `Daily cap of ${c.cap} reached for ${c.applicant} at ${formatWhen(c.at)}` }));
   }
+  const hosts = applyHostTotals([entry]);
+  if (hosts.length) body.append(el("p", { className: "run-hosts", textContent: `Saved jobs apply on: ${hostsText(hosts)}` }));
   if (entry.pairs?.length) body.append(el("ul", { className: "run-pairs" }, ...entry.pairs.map(pairItem)));
 
   const details = el("details", { open: entry.id === focus }, summary, body);
@@ -1486,6 +1553,18 @@ function historyItem(entry, focus) {
   li.dataset.id = entry.id;
   return li;
 }
+
+// { host: n } summed over entries, most first — the same sum automation.js
+// makes for the worker.
+function applyHostTotals(list) {
+  const totals = {};
+  for (const item of list || []) {
+    for (const [host, n] of Object.entries(item?.applyHosts || {})) totals[host] = (totals[host] || 0) + n;
+  }
+  return Object.entries(totals).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+const hostsText = (hosts) => hosts.map(([host, n]) => `${host === "email" ? "by email" : host} ${n}`).join(" · ");
 
 let historyFocus = null;
 
@@ -1496,6 +1575,11 @@ async function loadHistory() {
   const entries = [...(reply.current ? [reply.current] : []), ...reply.history];
   runHistoryEl.replaceChildren(...entries.map((e) => historyItem(e, historyFocus)));
   runHistoryEmptyEl.hidden = entries.length > 0;
+  // Across every run kept: where the saved jobs apply, most first. Adapters
+  // are written in this order.
+  const hosts = applyHostTotals(entries);
+  $("applyHostSummary").hidden = !hosts.length;
+  $("applyHostSummary").textContent = hosts.length ? `Saved jobs by where they apply, across these runs: ${hostsText(hosts)}` : "";
   runHistoryUnsentEl.hidden = !reply.unsent;
   runHistoryUnsentEl.textContent = reply.unsent
     ? `${reply.unsent} ${reply.unsent === 1 ? "entry has" : "entries have"} not reached the dashboard yet — sent after the next run that finds the backend running.`

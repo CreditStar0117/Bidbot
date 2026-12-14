@@ -205,6 +205,18 @@ export class Store {
     // Why BidBot held a submission for review, as a JSON array of reasons --
     // an answer that failed its quality rules twice. Null for everything else.
     this.addColumn('hold_reasons', 'TEXT');
+
+    // The cover letter as it was filed, kept so its Word copy can be built
+    // when an application form first asks for one -- in a table of its own, so
+    // the record rows the dashboard is sent stay small -- and where that copy
+    // went. None on records filed before Word copies of the cover were kept.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS cover_sources (
+        record_id INTEGER PRIMARY KEY,
+        html      TEXT NOT NULL
+      );
+    `);
+    this.addColumn('cover_docx_path', 'TEXT');
     this.fillCompanyKeys();
     this.db.exec('CREATE INDEX IF NOT EXISTS records_company_key ON records (company_key)');
 
@@ -462,6 +474,25 @@ export class Store {
     return this.get(id);
   }
 
+  /** Keep the filed cover letter's markup, for its Word copy later. */
+  setCoverSource(id, html) {
+    if (!html) {
+      this.db.prepare('DELETE FROM cover_sources WHERE record_id = ?').run(id);
+      return;
+    }
+    this.db.prepare('INSERT OR REPLACE INTO cover_sources (record_id, html) VALUES (?, ?)').run(id, String(html));
+  }
+
+  getCoverSource(id) {
+    return this.db.prepare('SELECT html FROM cover_sources WHERE record_id = ?').get(id)?.html ?? null;
+  }
+
+  /** Where the cover letter's Word copy was written. */
+  setCoverDocx(id, file) {
+    this.db.prepare('UPDATE records SET cover_docx_path = ? WHERE id = ?').run(file, id);
+    return this.get(id);
+  }
+
   markFailed(id, message) {
     this.db
       .prepare(`UPDATE records SET status = 'failed', error = ?, decided_at = ? WHERE id = ?`)
@@ -567,6 +598,7 @@ export class Store {
     const record = this.get(id);
     if (!record) return null;
     this.db.prepare('DELETE FROM drafts WHERE record_id = ?').run(id);
+    this.db.prepare('DELETE FROM cover_sources WHERE record_id = ?').run(id);
     this.db.prepare('DELETE FROM records WHERE id = ?').run(id);
     return record;
   }
@@ -574,7 +606,7 @@ export class Store {
   /** Clear the log. Returns every row that was removed, so its files can go too. */
   removeAll() {
     const records = this.db.prepare('SELECT * FROM records').all();
-    this.db.exec('DELETE FROM drafts; DELETE FROM records;');
+    this.db.exec('DELETE FROM drafts; DELETE FROM cover_sources; DELETE FROM records;');
     return records;
   }
 

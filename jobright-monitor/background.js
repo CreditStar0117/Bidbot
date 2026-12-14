@@ -11,6 +11,7 @@ import "./workplace.js";
 // chrome.* so the tests run the same file. See "Bid plans" below.
 import * as Auto from "./automation.js";
 import * as Quality from "./quality.js";
+import * as Applicant from "./applicant.js";
 
 const ORIGINS = ["https://jobright.ai", "https://www.jobright.ai"];
 const TARGET = `${ORIGINS[0]}/jobs/recommend`;
@@ -163,6 +164,9 @@ const WORKPLACE_SCRIPT = "workplace.js";
 // Says whether a tab shows a bot check or a sign-in wall instead of the page;
 // injected beside workplace.js into every board's tab.
 const PAGECHECK_SCRIPT = "pagecheck.js";
+// Finds where a posting applies (on the board, a link out, or an email);
+// injected beside the other two.
+const APPLYLINK_SCRIPT = "applylink.js";
 
 // Only the searchable boards with a search page take the title in the url;
 // Jobright's, Greenhouse's and DevJob's are fixed.
@@ -505,6 +509,13 @@ const PROFILE_DEFAULTS = {
   qualityBanned: "",
   qualityHeadline: "",
 
+  // What this profile applies with: the applicant's details, the answers the
+  // person has given, and the application preferences (consents, attestation,
+  // generated answers, per-site modes). Kept here, sent only to the form being
+  // filled and to the local backend inside a receipt — never to OpenAI. See
+  // applicant.js.
+  ...Applicant.APPLY_DEFAULTS,
+
   prompt: [
     "You are an expert resume writer. Given the job description and the master",
     "resume below, write a tailored resume and a cover letter for the job.",
@@ -537,7 +548,15 @@ const PROFILE_DEFAULTS = {
 
 async function getProfile() {
   const { profile } = await chrome.storage.local.get("profile");
-  return { ...PROFILE_DEFAULTS, ...(profile || {}) };
+  return withDefaults(profile);
+}
+
+// The defaults under what is stored. The one object-valued field is copied, so
+// a change to one profile's site modes can never reach the defaults' object.
+function withDefaults(profile) {
+  const out = { ...PROFILE_DEFAULTS, ...(profile || {}) };
+  out.siteModes = { ...(out.siteModes || {}) };
+  return out;
 }
 
 async function setProfile(patch) {
@@ -547,6 +566,10 @@ async function setProfile(patch) {
   if (Quality.QUALITY_FIELDS.some((f) => patch?.[f] !== undefined)) {
     const { errors } = Quality.parseRules(profile);
     if (errors.length) throw new Error(`quality rules: ${errors.join("; ")}`);
+  }
+  if (Applicant.APPLY_FIELDS.some((f) => patch?.[f] !== undefined)) {
+    const errors = Applicant.validate(profile);
+    if (errors.length) throw new Error(`applicant details: ${errors.join("; ")}`);
   }
   await chrome.storage.local.set({ profile });
   return profile;
@@ -818,7 +841,7 @@ async function ensureContentScript(tabId, { attempts = 5, gapMs = 300, signal, s
       // preceded by the work-type reader they all share.
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: false },
-        files: [WORKPLACE_SCRIPT, PAGECHECK_SCRIPT, ...[].concat(script)]
+        files: [WORKPLACE_SCRIPT, PAGECHECK_SCRIPT, APPLYLINK_SCRIPT, ...[].concat(script)]
       });
     } catch (err) {
       lastError = err; // navigated mid-inject, or not an injectable page
@@ -1601,6 +1624,7 @@ async function drain() {
       }
 
       // The run's history: saved, or why not.
+      if (detail.save?.ok) await noteApplyHost(job, detail.apply);
       if (detail.save?.ok && detail.resume?.hold) await note(job, "held", detail.resume.hold.join("; "));
       else if (detail.save?.ok) await note(job, "saved");
       else if (!detail.ok) await note(job, "failed", detail.error || "the posting could not be read");
@@ -2923,8 +2947,19 @@ function prefetchedDetail(job) {
     descriptionText,
     descriptionFound: true,
     staleDetailClass: false,
-    fromList: true
+    fromList: true,
+    apply: Auto.applyTarget(job.applyUrl ? { kind: "link", url: job.applyUrl } : null, job.href)
   };
+}
+
+// Where the posting applies, for the history and later the locator. A board
+// that names the original posting (Jobright's "original job post") is taken at
+// its word; otherwise the page's own Apply control. A page that cannot say
+// leaves the posting's own host.
+async function findApply(tabId, job, detail) {
+  if (detail.originHref) return Auto.applyTarget({ kind: "link", url: detail.originHref }, job.href);
+  const found = await chrome.tabs.sendMessage(tabId, { type: "FIND_APPLY" }).catch(() => null);
+  return Auto.applyTarget(found?.ok ? found : null, job.href);
 }
 
 async function visitJob(job, signal) {
@@ -2949,6 +2984,7 @@ async function visitJob(job, signal) {
     if (!detail || typeof detail !== "object") {
       throw new Error("no reading came back from the detail page");
     }
+    detail.apply = await findApply(tab.id, job, detail);
     return detail;
   } finally {
     signal?.removeEventListener("abort", closeNow);
@@ -3142,7 +3178,22 @@ async function profileForJob(job) {
   if (!job?.profileName) return active;
   const saved = await getSavedProfiles();
   if (!Object.hasOwn(saved, job.profileName)) return null;
-  return { ...PROFILE_DEFAULTS, ...saved[job.profileName], apiKey: active.apiKey };
+  return { ...withDefaults(saved[job.profileName]), apiKey: active.apiKey };
+}
+
+// What a job is applied with: its profile (profileForJob — the routed or named
+// one in a plan, else the active one), read into the details, preferences and
+// stored answers the answer engine uses. Null when that profile is gone.
+async function applicationProfile(job) {
+  const profile = await profileForJob(job);
+  if (!profile) return null;
+  return {
+    profileName: job?.profileName || null,
+    profile,
+    details: Applicant.detailsOf(profile),
+    preferences: Applicant.preferencesOf(profile),
+    answers: Applicant.parseAnswers(profile.storedAnswers).answers
+  };
 }
 
 // Which run, step and title found a card, and which profile it goes to.
@@ -3513,6 +3564,8 @@ async function openRecord({ kind, planId = null, planName = null, slot = null, m
     tokens: emptyTokens(),
     // Applicants whose daily resume cap was reached during the run.
     capReached: [],
+    // Saved jobs by the host they apply on: { host: n }.
+    applyHosts: {},
     pairs: pairs.map((p) => ({
       ...p,
       ...Object.fromEntries(PAIR_COUNTS.map((k) => [k, 0])),
@@ -3523,7 +3576,8 @@ async function openRecord({ kind, planId = null, planName = null, slot = null, m
       blocked: null,
       note: null,
       reasons: [],
-      profiles: {}
+      profiles: {},
+      applyHosts: {}
     }))
   };
   await flushRecord();
@@ -3542,6 +3596,22 @@ async function note(job, field, reason = null) {
     pair.reasons.push({ kind: field, title: job.title || null, company: job.company || null, reason: String(reason) });
   }
   record.lastActivityAt = Date.now();
+  await saveRecord();
+}
+
+// A saved job, counted under the host it applies on: the order adapters are
+// written in comes from these counts.
+async function noteApplyHost(job, apply) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  const host = apply?.host || Auto.hostOf(job.href) || "unknown";
+  record.applyHosts ??= {};
+  record.applyHosts[host] = (record.applyHosts[host] || 0) + 1;
+  const pair = record.pairs[job.pair];
+  if (pair) {
+    pair.applyHosts ??= {};
+    pair.applyHosts[host] = (pair.applyHosts[host] || 0) + 1;
+  }
   await saveRecord();
 }
 
@@ -3971,6 +4041,21 @@ async function handle(msg) {
 
     case "SET_PROFILE":
       return { ok: true, profile: await setProfile(msg.patch) };
+
+    // The four seed questions, answered or skipped: asked once per profile.
+    case "SEED_APPLY":
+      return { ok: true, profile: await setProfile(Applicant.seedPatch(await getProfile(), msg.answers || {})) };
+
+    // Who a collected job would be applied as, and with what.
+    case "APPLICATION_PROFILE": {
+      const { jobs = [] } = await chrome.storage.local.get("jobs");
+      const job = jobs.find((j) => j.key === msg.key);
+      if (!job) return { ok: false, error: "no such job in the list" };
+      const app = await applicationProfile(job);
+      if (!app) return { ok: false, error: `the profile "${job.profileName}" this job was routed to is no longer saved` };
+      const { profile, ...rest } = app;
+      return { ok: true, ...rest, applicant: profile.applicant };
+    }
 
     case "TEST_CONNECTION":
       return await testConnection(msg.apiKey, msg.model);

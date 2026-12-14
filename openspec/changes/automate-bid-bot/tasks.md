@@ -48,7 +48,7 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 
 ## 7. Application data (phase 3)
 
-- [ ] 7.1 Applicant details, stored answers and application preferences on profiles:
+- [x] 7.1 Applicant details, stored answers and application preferences on profiles:
   - preferences are consents, attestation, generated answers allowed, and per-site modes;
   - the setup asks the seed questions once (design Open Questions);
   - EEO answers default to "prefer not to say".
@@ -57,8 +57,8 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
   - they round-trip with the profile;
   - a routed job uses the routed profile's details;
   - with `fetch` stubbed, no OpenAI request body contains any applicant detail or stored answer.
-- [ ] 7.2 Record each saved job's application host in the run history (the host where the form was found, else the posting's Apply link). Verify: the history groups saved jobs by apply host, the data that orders each adapter wave.
-- [ ] 7.3 Backend `GET /api/records/:id/files/{resume|cover}.{pdf|docx}`. The Word copy is built with `docx.js` on first request. Verify against a test database:
+- [x] 7.2 Record each saved job's application host in the run history (the host where the form was found, else the posting's Apply link). Verify: the history groups saved jobs by apply host, the data that orders each adapter wave.
+- [x] 7.3 Backend `GET /api/records/:id/files/{resume|cover}.{pdf|docx}`. The Word copy is built with `docx.js` on first request. Verify against a test database:
   - the PDFs are byte-identical to the filed ones;
   - the `.docx` parses and holds the resume's text.
 

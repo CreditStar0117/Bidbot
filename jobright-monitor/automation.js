@@ -417,3 +417,47 @@ export function runSummary(entry, sourceName = (key) => key) {
   const head = !entry?.outcome || entry.outcome === "done" ? name : `${name} ${entry.outcome}`;
   return `${head}: ${parts.join(", ")}`;
 }
+
+// ---------------------------------------------------------------------------
+// Where a posting applies
+// ---------------------------------------------------------------------------
+
+// Sites whose apply runs through them are never followed.
+export const EXCLUDED_APPLY = /(^|\.)(linkedin\.com|indeed\.com|indeed\.[a-z]{2}|indeed\.co\.[a-z]{2}|indeed\.com\.[a-z]{2})$/i;
+
+export function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "").toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+// What the posting's Apply control said, as the history and the locator use
+// it: { kind, host, url, email }. kind is "board" (applies on the posting's own
+// site), "link" (out to another host), "email", "excluded" (LinkedIn or
+// Indeed, never followed) or "unknown" (nothing found; the posting's host).
+export function applyTarget(found, postingUrl) {
+  const postingHost = hostOf(postingUrl);
+  if (found?.kind === "email" && found.email) {
+    return { kind: "email", host: "email", url: null, email: String(found.email) };
+  }
+  if (found?.kind === "link" && found.url) {
+    const host = hostOf(found.url);
+    if (host) {
+      const kind = EXCLUDED_APPLY.test(host) ? "excluded" : host === postingHost ? "board" : "link";
+      return { kind, host, url: found.url, email: null };
+    }
+  }
+  if (found?.kind === "board") return { kind: "board", host: postingHost, url: found.url || postingUrl, email: null };
+  return { kind: "unknown", host: postingHost, url: postingUrl, email: null };
+}
+
+// { host: n } summed over entries (or pairs), most first, as [[host, n]].
+export function applyHostTotals(list) {
+  const totals = {};
+  for (const item of list || []) {
+    for (const [host, n] of Object.entries(item?.applyHosts || {})) totals[host] = (totals[host] || 0) + n;
+  }
+  return Object.entries(totals).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}

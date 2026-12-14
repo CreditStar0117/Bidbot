@@ -436,13 +436,15 @@ export function fakeBoards(state, worker, { cards, delayMs = 5, signedOut = fals
 // Posting pages: a tab opened on a /posting/ URL answers SCRAPE_DETAIL with a
 // description. `hold` can return a promise that never settles, to leave a
 // worker stuck mid-read.
-export function fakePostings(state, { description = "Build data pipelines in Python and Kafka. Fully remote.", hold = null } = {}) {
+export function fakePostings(state, { description = "Build data pipelines in Python and Kafka. Fully remote.", hold = null, apply = null } = {}) {
   const reads = [];
   const previous = state.pageFor;
   state.pageFor = (url, tab) => {
     if (!url.includes("/posting/")) return previous(url, tab);
     return (message, t) => {
       if (message.type === "PING") return { ok: true };
+      // What applylink.js would say about the posting's Apply control.
+      if (message.type === "FIND_APPLY") return apply ? { ok: true, ...apply(t.url) } : undefined;
       if (message.type === "SCRAPE_DETAIL") {
         reads.push(t.url);
         const answer = {
