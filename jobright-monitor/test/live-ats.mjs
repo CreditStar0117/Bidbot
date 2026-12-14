@@ -3,7 +3,8 @@
 // Opens each form in headless Chrome, with the kit and the host's adapter,
 // and fills it for a made-up applicant (harness.mjs) — then reports each
 // field, whether the page kept it, and the final check. It never submits.
-// Nothing is sent: every request but a GET is failed, and an upload to the
+// Nothing is sent: every request but a GET is failed — except a GraphQL
+// query, which only reads (Ashby loads its form so) — and an upload to the
 // ATS's storage is answered here, as the storage would answer it, without
 // the file leaving this machine. Needs the network; not part of the suite.
 // Exits 1 when an answered field was not kept or the final check fails.
@@ -18,7 +19,9 @@ const URLS = process.argv.slice(2).length
   : [
       "https://job-boards.greenhouse.io/pingidentity/jobs/8975015002",
       "https://job-boards.greenhouse.io/embed/job_app?for=pingidentity&token=8975015002",
-      "https://jobs.lever.co/palantir/ac978161-6f46-4f6b-ad9e-a258e642751c/apply"
+      "https://jobs.lever.co/palantir/ac978161-6f46-4f6b-ad9e-a258e642751c/apply",
+      "https://jobs.ashbyhq.com/ashby/d42f68db-6279-49e4-8e85-bf41539e92a8/application",
+      "https://apply.workable.com/huggingface/j/81B46579FE/apply/"
     ];
 
 // Answers a person would have given these forms' own questions once.
@@ -28,7 +31,11 @@ const STORED = [
   ['Which university are you currently attending or did you last attend? Please select "Other (School Not Listed)" if your school is not listed.', "Other - School Not Listed"],
   ["Non-Disclosure Agreement", "I Agree"],
   ["Privacy Statement", "I Agree"],
-  ["Have you ever worked in Identity and Access Management (IAM)?", "No"]
+  ["Have you ever worked in Identity and Access Management (IAM)?", "No"],
+  ["Github profile", "https://github.com/example-applicant"],
+  ["Can you confirm that everything in this application is true and your own, including your experience and identity?", "YES"],
+  ["Did you start your first written answer below with the exact phrase we asked for in the job description?", "NO"],
+  ["Do you have a public track record of open-source contributions, such as merged pull requests to libraries, or projects you've authored or actively maintain?", "NO"]
 ]
   .map(([q, a]) => `Q: ${q}\nA: ${a}`)
   .join("\n\n");
@@ -63,13 +70,26 @@ const PROGRESS = `(() => {
   };
 })();`;
 
+// A GraphQL request made only of queries reads; a mutation would write.
+function onlyReads({ method, url, postData }) {
+  if (method !== "POST" || !/graphql/i.test(url)) return false;
+  try {
+    const bodies = [].concat(JSON.parse(postData || ""));
+    return bodies.length > 0 && bodies.every((b) => typeof b?.query === "string" && /^\s*query\b/.test(b.query));
+  } catch {
+    return false;
+  }
+}
+
 async function livePage(browser, url) {
   const page = await browser.newPage();
   const origin = new URL(url).origin;
   page.held = [];
   page.on("Fetch.requestPaused", (p) => {
     const { method, url: to } = p.request;
-    if (method === "POST" && /\.s3[.-][a-z0-9-]*\.?amazonaws\.com\//.test(to)) {
+    if (onlyReads(p.request)) {
+      page.cdp("Fetch.continueRequest", { requestId: p.requestId });
+    } else if (method === "POST" && /\.s3[.-][a-z0-9-]*\.?amazonaws\.com\//.test(to)) {
       page.held.push(`answered here: ${method} ${to.slice(0, 80)}`);
       const key = `uploads/live-check-${page.held.length}`;
       const xml = `<?xml version="1.0" encoding="UTF-8"?><PostResponse><Location>${to}${key}</Location><Key>${key}</Key></PostResponse>`;
@@ -99,6 +119,12 @@ async function livePage(browser, url) {
       .run(() => [...document.querySelectorAll("input")].some((el) => Object.keys(el).some((k) => k.startsWith("__react"))) || !!window.jQuery)
       .catch(() => false);
     if (ready) break;
+    await sleep(500);
+  }
+  // …and drawn it to the end: some draw the submit button after the fields.
+  for (let i = 0; i < 20; i++) {
+    const drawn = await page.run(() => [...document.querySelectorAll("button, input[type=submit]")].some((b) => b.type === "submit" || /^\s*(submit|apply)\b/i.test(b.textContent || b.value || ""))).catch(() => false);
+    if (drawn) break;
     await sleep(500);
   }
   await sleep(1500);

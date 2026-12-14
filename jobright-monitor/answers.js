@@ -89,7 +89,7 @@ const BANK = [
   ["graduation_year", /\bgraduat(ion|ed)\b.*\b(year|date|when)\b|\b(year|date) of graduation\b|\ban(ul)? (absolvirii|de absolvire)\b/],
   ["field_of_study", /\b(field|area|major|discipline) of study\b|\bmajor\b|\bspeciali[sz]are\b|\bdomeniu(l)? de studiu\b/],
 
-  ["heard_about", /\bhow did (you )?(hear|find|learn|come across)\b|\bhow (you )?(heard|found|learned|came across)\b|\bwhere did (you )?(hear|find|see)\b|\b(source|referral source|how found)\b|\bcum (ai|ati) aflat\b|\bunde (ai|ati) (aflat|gasit|vazut)\b/],
+  ["heard_about", /\bhow did (you )?(hear|find|learn|come across)\b|\bhow (you )?(heard|found|learned|came across)\b|\bwhere did (you )?(hear|find|see)\b|(?<!\bopen )\b(source|referral source|how found)\b|\bcum (ai|ati) aflat\b|\bunde (ai|ati) (aflat|gasit|vazut)\b/],
   ["referral", /\b(were|was) (you )?referred\b|\breferr(al|ed by|er)\b|\b(employee|internal) referral\b|\brecomandat de\b/],
   ["previously_employed", /\b(previously|ever|before) (been )?(worked|employed)\b.*\b(for|at|by|with)\b|\b(former|ex) employee\b|\bat lucrat (anterior|inainte)\b/],
 
@@ -363,6 +363,40 @@ function rangeOf(option) {
   return null;
 }
 
+// A length of time in days, as [from, to]: "30 days" [30, 30], "1 month"
+// [30, 30], "Available immediately" [0, 0], "3 months or more" [90, ∞].
+const UNIT_DAYS = [
+  [/^(day|zi)/, 1],
+  [/^(week|sapt)/, 7],
+  [/^(month|lun)/, 30],
+  [/^(year|an)/, 365]
+];
+const WORD_NUMBERS = { an: 1, a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, eight: 8, twelve: 12, o: 1, una: 1, doua: 2, trei: 3 };
+function daysOf(text) {
+  const t = fold(text);
+  if (/\b(immediately|immediate|asap|right away|no notice|none|imediat)\b|^0$/.test(t)) return [0, 0];
+  const m = t.match(/\b(\d+(?:\.\d+)?|an|a|one|two|three|four|five|six|eight|twelve|o|una|doua|trei)\s*(days?|weeks?|months?|years?|zile|zi|saptamani|saptamana|luni|luna|ani|an)\b/);
+  if (!m) return null;
+  const n = /\d/.test(m[1]) ? Number(m[1]) : WORD_NUMBERS[m[1]];
+  const days = n * UNIT_DAYS.find(([re]) => re.test(m[2]))[1];
+  if (/\bor (more|longer)\b|\+|\b(more|longer|over) than\b|\bat least\b|\bpeste\b/.test(t)) return [days, Infinity];
+  if (/\b(less|fewer|shorter) than\b|\bunder\b|\bwithin\b|\bsub\b/.test(t)) return [0, days];
+  return [days, days];
+}
+
+// The option that is the same length of time (a month taken as 28 to 32
+// days), or whose range holds it. Never a shorter or longer one.
+function durationOption(answer, list) {
+  const want = daysOf(answer);
+  if (!want || want[0] !== want[1]) return null;
+  const v = want[0];
+  const fits = list
+    .map((o) => [o, daysOf(o)])
+    .filter(([, r]) => r && v >= r[0] - 2 && v <= r[1] + 2)
+    .sort(([, a], [, b]) => Math.abs(v - a[0]) - Math.abs(v - b[0]));
+  return fits[0]?.[0] || null;
+}
+
 // The form's option for an answer: { option, confidence } — "exact" for the
 // same words, "synonym" for a rule (yes/Da, 12 → "10+", C1 → Advanced, a
 // country's other name, prefer not to say → the form's decline), "guess" for
@@ -392,6 +426,11 @@ export function matchOption(answer, options, { intent = null } = {}) {
     const ranged = list.map((o) => [o, rangeOf(o)]).filter(([, r]) => r);
     const hit = ranged.find(([, [lo, hi]]) => n >= lo && n <= hi);
     if (hit) return { option: hit[0], confidence: "synonym" };
+  }
+
+  if (intent === "notice_period" || intent === "earliest_start") {
+    const hit = durationOption(answer, list);
+    if (hit) return { option: hit, confidence: "synonym" };
   }
 
   const level = intent === "language_level" || /^(a1|a2|b1|b2|c1|c2|native)$/.test(a) ? cefrOf(a) : null;
@@ -644,8 +683,18 @@ export function answerField(field, ctx) {
     if (field.kind === "phone") return done(typeof value === "object" ? value : { number: String(value), full: String(value) }, source);
     if (field.kind === "location") return done(typeof value === "object" ? value : { city: String(value) }, source);
     if (CHOICE_KINDS.has(field.kind)) {
-      const text = typeof value === "object" && value?.text ? value.text : typeof value === "boolean" ? (value ? "yes" : "no") : value;
-      const hit = matchOption(text, field.options, { intent: intent?.intent });
+      const asText = (v) => (typeof v === "object" && v?.text ? v.text : typeof v === "boolean" ? (v ? "yes" : "no") : v);
+      let text = asText(value);
+      let hit = matchOption(text, field.options, { intent: intent?.intent });
+      // The profile's value fits no option: the person's own answer to this
+      // question, if they gave one, may.
+      if (!hit && source === "details") {
+        const stored = fromStored(field, intent, ctx.answers || []);
+        const again = stored !== null ? matchOption(asText(stored), field.options, { intent: intent?.intent }) : null;
+        if (again) {
+          [text, hit, source] = [asText(stored), again, "stored"];
+        }
+      }
       if (!hit) return none(`no option of "${field.question}" fits "${text}"`);
       if (intent?.protected && hit.confidence === "guess") return none(`no option of "${field.question}" clearly fits "${text}"`);
       return done(hit.option, hit.confidence === "exact" ? source : "option", hit.confidence);

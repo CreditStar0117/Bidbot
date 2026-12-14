@@ -16,7 +16,9 @@
 // on the employer's page), after pagecheck.js and before any site adapter. An
 // adapter (apply-<site>.js) calls BidbotApplyKit.use({ ... }) to override only
 // what the engine cannot guess: the form root, its steps, a widget with its
-// own behaviour, its confirmation, its "already applied" and "closed" pages.
+// own behaviour, its confirmation, its "already applied" and "closed" pages,
+// a field to leave alone (ignore) and a group of checkboxes that are one
+// question (groupOf).
 
 (() => {
   if (globalThis.BidbotApplyKit) return;
@@ -225,7 +227,7 @@
   }
 
   function eligible(el) {
-    if (el.disabled || el.closest("[data-bidbot-ignore]")) return false;
+    if (el.disabled || el.closest("[data-bidbot-ignore]") || adapter?.ignore?.(el)) return false;
     const tag = el.tagName.toLowerCase();
     if (tag === "input") {
       const type = (el.getAttribute("type") || "text").toLowerCase();
@@ -302,9 +304,14 @@
   const ACTION_LABEL = /^(attach|upload|browse|choose( a)? file|select( a)? file|add( a)? file|[iî]ncarc[aă]|ata[sș]eaz[aă])$/i;
 
   // A file field's label can end with its button's words ("Resume/CV ✱
-  // ATTACH RESUME/CV" on Lever): after the required mark, or in capitals,
-  // they are not part of the question.
-  const ACTION_TAILS = [/(?<=[✱*])\s*(attach|upload|browse|choose|select|add)\b[^✱*]*$/i, /\s+(ATTACH|UPLOAD|BROWSE|CHOOSE|SELECT|ADD)\b[^a-z✱*]*$/];
+  // ATTACH RESUME/CV" on Lever, "Resume Choose file" on Workable): after the
+  // required mark, in capitals, or naming a file, they are not part of the
+  // question.
+  const ACTION_TAILS = [
+    /(?<=[✱*])\s*(attach|upload|browse|choose|select|add)\b[^✱*]*$/i,
+    /\s+(ATTACH|UPLOAD|BROWSE|CHOOSE|SELECT|ADD)\b[^a-z✱*]*$/,
+    /\s+(choose|select|upload|add|attach)( an?| your)? files?( or drag and drop( it)?( here)?)?$/i
+  ];
 
   function rawQuestion(el, root) {
     const own = labelQuestion(el, root);
@@ -330,19 +337,44 @@
     if (by) return by;
     const aria = squash(el.getAttribute("aria-label"));
     if (aria) return aria;
-    const legend = el.closest("fieldset")?.querySelector("legend");
-    if (legend && ownText(legend)) return ownText(legend);
+    const titled = fieldsetTitle(el.closest("fieldset"));
+    if (titled) return titled;
+    const orphan = orphanLabel(el, root);
+    if (orphan) return orphan;
     const before = precedingText(el, root);
     if (before) return before;
     if (el.getAttribute("placeholder")) return squash(el.getAttribute("placeholder"));
     return squash(el.getAttribute("name") || el.id || "");
   }
 
+  // A fieldset's title: its legend, else a <label> heading it that labels no
+  // control (Ashby heads each group of radios or checkboxes so).
+  function fieldsetTitle(fieldset) {
+    if (!fieldset) return "";
+    const legend = fieldset.querySelector("legend");
+    if (legend && ownText(legend)) return ownText(legend);
+    const heading = fieldset.querySelector(":scope > label");
+    return heading && !heading.control ? ownText(heading) : "";
+  }
+
+  // A <label> that labels nothing — its for= names no element — in the small
+  // box that holds this one field: the field's own label, when the page has
+  // left the input without the id it points to (Ashby's location box).
+  function orphanLabel(el, root) {
+    for (let box = el.parentElement, depth = 0; box && box !== root && depth < 4; box = box.parentElement, depth++) {
+      const others = [...box.querySelectorAll(CANDIDATES)].filter((c) => c !== el && !c.contains(el) && !el.contains(c) && eligible(c));
+      if (others.length) return "";
+      const label = [...box.querySelectorAll("label")].find((l) => !l.control && !l.querySelector(CANDIDATES) && ownText(l));
+      if (label) return ownText(label);
+    }
+    return "";
+  }
+
   // A group's question: its legend or ARIA name, else the text before it.
   function groupQuestion(container, root) {
     const doc = container.ownerDocument;
-    const legend = container.closest("fieldset")?.querySelector("legend");
-    if (legend && ownText(legend)) return ownText(legend);
+    const titled = fieldsetTitle(container.closest("fieldset"));
+    if (titled) return titled;
     const by = idsText(doc, container.getAttribute?.("aria-labelledby"));
     if (by) return by;
     const aria = squash(container.getAttribute?.("aria-label"));
@@ -506,13 +538,16 @@
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute("type") || "").toLowerCase();
 
-      // Radios by name, and checkboxes sharing a name: one question each.
-      if (tag === "input" && (type === "radio" || type === "checkbox") && el.name) {
+      // Radios by name, and checkboxes sharing a name: one question each. An
+      // adapter can name the box of a group whose inputs have names of their
+      // own (Ashby's checkboxes are each named for their option).
+      const box = tag === "input" && (type === "radio" || type === "checkbox") ? adapter?.groupOf?.(el) || null : null;
+      if (box || (tag === "input" && (type === "radio" || type === "checkbox") && el.name)) {
         const scope = el.form || root;
-        const members = [...scope.querySelectorAll(`input[type="${type}"][name="${CSS.escape(el.name)}"]`)].filter(eligible);
+        const members = (box ? [...box.querySelectorAll(`input[type="${type}"]`)] : [...scope.querySelectorAll(`input[type="${type}"][name="${CSS.escape(el.name)}"]`)]).filter(eligible);
         if (type === "radio" || members.length > 1) {
           members.forEach((m) => grouped.add(m));
-          const container = commonAncestor(members) || el.parentElement;
+          const container = box || commonAncestor(members) || el.parentElement;
           const raw = groupQuestion(members.length > 1 ? container : el, root) || el.name;
           const entry = {
             id: idOf(el),
@@ -581,7 +616,7 @@
     const el = entry.el;
     switch (entry.kind) {
       case "radio":
-        return entry.choices?.find((c) => c.input.checked || c.input.getAttribute("aria-checked") === "true")?.label || "";
+        return entry.choices?.find((c) => radioOn(c.input))?.label || "";
       case "checkboxes":
         return entry.choices?.filter((c) => c.input.checked).map((c) => c.label).join(", ") || "";
       case "checkbox":
@@ -650,17 +685,25 @@
     return result(entry, el.value === option.value && same(now, option.text));
   }
 
+  // A native radio drawn inside an ARIA radio (Workable): the wrapper says
+  // what the page holds; the native one can be left behind as it re-renders.
+  const radioWrap = (input) => (input.tagName === "INPUT" ? input.closest('[role="radio"][aria-checked]') : null);
+  function radioOn(input) {
+    const wrap = radioWrap(input);
+    if (wrap) return wrap.getAttribute("aria-checked") === "true";
+    return input.checked || input.getAttribute("aria-checked") === "true";
+  }
+
   async function setRadio(entry, value) {
     const choice = entry.choices.find((c) => same(c.label, value));
     if (!choice) return result(entry, false, { error: `no choice "${value}"` });
     const input = choice.input;
-    const isOn = () => input.checked || input.getAttribute("aria-checked") === "true";
-    if (!isOn()) {
+    if (!radioOn(input)) {
       if (input.tagName === "INPUT") input.click();
       else press(input);
     }
     await settle();
-    return result(entry, isOn());
+    return result(entry, radioOn(input));
   }
 
   async function setCheckbox(entry, value) {
@@ -1011,8 +1054,17 @@
     return out;
   }
 
+  // A Submit, Review or Next button the page shows but holds disabled.
+  function heldBack(root = formRoot()) {
+    return [...root.querySelectorAll('button, input[type="submit"], [role="button"]')].some(
+      (b) => shown(b) && (b.disabled || b.getAttribute("aria-disabled") === "true") && Object.values(STEP_TEXT).some((re) => re.test(buttonText(b)))
+    );
+  }
+
+  // A page can hold its button back for a moment (Workable shows submit
+  // disabled until its own checks have run): waited for, briefly.
   async function pressStep(which, root = formRoot()) {
-    const step = stepButtons(root)[which];
+    const step = stepButtons(root)[which] || (await waitFor(() => stepButtons(root)[which] || null, 5000));
     if (!step) return { pressed: false, error: `no ${which} control on the page` };
     const b = document.querySelector(`[data-bidbot-button="${step.id}"]`);
     press(b);
@@ -1180,7 +1232,16 @@
 
   const HANDLERS = {
     APPLY_PING: () => ({ kit: true, url: location.href, adapter: adapter?.name || null }),
-    APPLY_SCAN: () => scan(),
+    APPLY_SCAN: async () => {
+      const first = scan();
+      const { submit, next, review } = first.steps;
+      if (!first.hasForm || submit || next || review || !heldBack()) return first;
+      await waitFor(() => {
+        const steps = stepButtons();
+        return steps.submit || steps.next || steps.review ? steps : null;
+      }, 5000);
+      return scan();
+    },
     APPLY_OPTIONS: async (msg) => {
       const entry = entryFor(msg.id);
       if (!entry) throw new Error("the field is no longer on the page");

@@ -75,9 +75,19 @@
       "all_frames": true
     },
     {
+      "matches": ["https://jobs.ashbyhq.com/*"],
+      "js": ["pagecheck.js", "content-apply-kit.js", "apply-ashby.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://apply.workable.com/*"],
+      "js": ["pagecheck.js", "content-apply-kit.js", "apply-workable.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
       "matches": [
-        "https://jobs.ashbyhq.com/*",
-        "https://apply.workable.com/*",
         "https://jobs.smartrecruiters.com/*",
         "https://*.teamtailor.com/*",
         "https://*.recruitee.com/*",
