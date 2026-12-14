@@ -5,6 +5,10 @@ frontend/node_modules/
 # Database
 backend/database/
 
+# The archive when DATA_ROOT is left at its Windows default (v:/Downloads/data):
+# on Linux that path lands inside backend/
+backend/v:/
+
 # The form engine's test widgets: installed and built on demand
 jobright-monitor/test/widgets/node_modules/
 jobright-monitor/test/fixtures/apply/widgets/build/
