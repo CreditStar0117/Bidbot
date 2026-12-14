@@ -1,0 +1,18 @@
+{
+  "name": "bidbot-test-widgets",
+  "private": true,
+  "description": "The widget libraries the form engine's fixture pages are built with (React, React-Select, MUI, Select2, intl-tel-input). Test-only; bundled by build.mjs.",
+  "type": "module",
+  "devDependencies": {
+    "@emotion/react": "^11.13.0",
+    "@emotion/styled": "^11.13.0",
+    "@mui/material": "^6.1.0",
+    "esbuild": "^0.24.0",
+    "intl-tel-input": "^24.5.0",
+    "jquery": "^3.7.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-select": "^5.8.0",
+    "select2": "^4.1.0-rc.0"
+  }
+}

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- A Glassdoor search page with a sign-up prompt that can be closed, reduced to the markup content-glassdoor.js reads:
+     job cards and "Show more jobs". The sign-in version adds a wall. -->
+<html lang="en"><head><title>Remote Data Engineer Jobs | Glassdoor</title><meta charset="utf-8">
+<style>body{font-family:system-ui} li{padding:8px;border-bottom:1px solid #ddd}
+.wall{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}
+.wall > div{background:#fff;padding:24px;border-radius:8px;width:360px}</style></head>
+<body>
+<header><a href="/profile/login_input.htm">Sign In</a></header>
+<main>
+<ul aria-label="Jobs List">
+  <li data-test="jobListing"><a data-test="job-title" class="JobCard_jobTitle__abc" href="/job-listing/data-engineer-acme-JV_IC1.htm?jl=1001">Data Engineer</a><span class="EmployerProfile_compactEmployerName__x1">Acme Analytics</span><div data-test="emp-location">Remote</div></li>
+  <li data-test="jobListing"><a data-test="job-title" class="JobCard_jobTitle__abc" href="/job-listing/senior-data-engineer-globex-JV_IC1.htm?jl=1002">Senior Data Engineer</a><span class="EmployerProfile_compactEmployerName__x1">Globex</span><div data-test="emp-location">Remote</div></li>
+</ul>
+<button data-test="load-more" type="button" onclick="this.dataset.pressed = 'yes'">Show more jobs</button>
+</main>
+<div class="wall" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
+  <div>
+    <button type="button" class="CloseButton__x9" aria-label="Close">×</button>
+    <h2 id="promptTitle">Sign in to save jobs you like</h2>
+    <button type="button">Continue with Google</button>
+  </div>
+</div>
+</body></html>

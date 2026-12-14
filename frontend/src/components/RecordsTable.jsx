@@ -564,6 +564,31 @@ export default function RecordsTable({
                         >
                           {isCancelled ? '✕ Cancelled' : 'Cancel'}
                         </button>
+                        {/* Who applied, and BidBot's receipt for it: every field it
+                            filled with where the answer came from, and the
+                            confirmation's screenshot. */}
+                        {(isApplied && record.applied_by) || record.receipt_id ? (
+                          <div className="sub apply-by">
+                            {isApplied && record.applied_by
+                              ? `by ${record.applied_by === 'bidbot' ? 'BidBot' : 'you'}`
+                              : isCancelled && record.apply_reason
+                                ? record.apply_reason
+                                : null}
+                            {record.receipt_id ? (
+                              <>
+                                {' · '}
+                                <a
+                                  href={`${API}/api/applications/${record.receipt_id}/view`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={`BidBot's receipt for #${record.id}`}
+                                >
+                                  receipt
+                                </a>
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="num">{record.id}</td>
                       <td className="nowrap">{when(record.created_at)}</td>

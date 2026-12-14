@@ -381,6 +381,289 @@ bold; every other tag, and a tag with any attribute, stays visible text.
    key in `SOURCE_NAMES`, `EU_SOURCES` and `SOURCE_OPENING`.
 5. Reload the extension.
 
+## Bid plans and the schedule
+
+Settings → **Automation** runs bids without anyone pressing Start.
+
+A **plan** is an ordered list of steps. Each **step** names:
+
+- one **board**;
+- the **titles** to search there, one per line — "software engineer",
+  "frontend engineer", "backend engineer", "full stack engineer" is one step,
+  not four runs;
+- the **profile** its resumes are written with: one saved profile of the
+  board's region, or **Route by title** (see *Routing* below);
+- **New jobs at most**, 1–50, counted across all the step's titles;
+- **Apply to the jobs it saves**, on for a new step.
+
+**New plan** opens the editor; **Save plan** checks the whole plan and lists
+every reason it cannot be saved, each naming its step: a board BidBot cannot
+read, a profile that is not saved, a profile or routing rule of the other
+region, a step with no title, a cap out of range, a time that is not `HH:MM`.
+
+Each plan has **days** and **start times** (local, 24-hour, e.g.
+`08:30, 13:30`), and **Run on its schedule** to switch it on or off. **Run
+now** starts a plan at once, from its first step. **Edit** and **Delete**
+(press it twice) do what they say.
+
+### How a plan runs
+
+A plan runs as its (step, title) pairs, one after another. Each pair is an
+ordinary run, exactly as if Start had been pressed with that board and title:
+the same region check, duplicate filter, visits, generation and save. A pair
+starts only when the previous pair's board has finished its harvest and both
+queues are empty. A posting found under two titles of a step is read once.
+
+- **One run at a time.** A slot that comes while any run is active — a plan's
+  or one you started — is skipped and recorded; **Run now** says why it cannot
+  start. **Start** on the Generate tab is refused while a plan runs.
+- **Stop** on the Generate tab ends the whole plan: the running pair stops as
+  a run you started would, and the steps after it do not run.
+- **Pause scheduled starts** stops every scheduled start until it is switched
+  off again; each slot that comes meanwhile is recorded as skipped, and is not
+  run late when the pause is lifted. **Run now** still works.
+- **The worker can be suspended mid-plan.** The plan is written down beside
+  the run it is doing; the watchdog alarm picks it up within a minute,
+  finishes the pair that was running and goes on with the next. No pair runs
+  twice.
+
+### Routing
+
+A step set to **Route by title** lets each job's title choose its profile.
+Settings → Automation → **Routing** holds, per **Region**, an ordered list of
+rules — some **title words** and the profile they **send to** — and a
+**Fallback profile**. A job goes to the profile of the first rule any of whose
+words match its title, by the same whole-word rule the boards search with
+("big data" matches "Senior Big Data Engineer", "data" does not match
+"Metadata"); with no match, to the fallback. **Add rule**, **Move up**,
+**Move down** and **Remove** edit the list; **Save routing** checks and keeps
+it.
+
+Everything about a routed job follows its profile: the duplicate check's
+applicant, the prompt, master resume, fixed summary and resume style it is
+written with, and the country tab it is saved under. Its row on the Generate
+tab names the profile and the rule that chose it, and the run's history counts
+jobs per profile.
+
+A rule may only name profiles of its own region; one that names the other
+region's is refused, and so is a plan whose routing could send a job to one.
+
+**The EU defaults.** A template cannot be saved under its own name, so a
+profile remembers which template it was loaded from. Once you have saved one
+profile from *EU · Data engineer* and one from *EU · Full stack*, EU routing —
+until you edit it — offers: `data engineer`, `big data`, `etl`,
+`data platform`, `analytics engineer` → the profile saved from *EU · Data
+engineer*, everything else → the one saved from *EU · Full stack*.
+
+### Chrome must be open
+
+The schedule lives in the extension, so **Chrome must be open and the
+computer awake** for a plan to start. A slot missed while Chrome was closed or
+the computer asleep still runs if Chrome comes back within the **late-start
+window** (default 120 minutes); later than that it is recorded as missed. A
+computer that slept through two slots runs once when it wakes, not twice.
+
+The Automation tab and the Generate tab both show the **next start**.
+
+### Safety in an unattended run
+
+- **A board that asks for a check is left alone.** Every board's script looks
+  at its page before reading it: a challenge (Cloudflare, Turnstile,
+  PerimeterX, DataDome, hCaptcha, reCAPTCHA, Akamai) or a sign-in wall where
+  the results should be. A blocked board reads nothing and clicks nothing; its
+  step ends as **blocked**, its tab is left open for you to pass the check,
+  and the plan goes on with the next step. A sign-up prompt with a close
+  button is not a wall. Nothing is ever solved or bypassed.
+- **Failures of the moment are tried again.** In a plan run, no response at
+  all (OpenAI or the collector), OpenAI answering 429 or 5xx, and a posting
+  tab that does not load are tried again after 30 s, 2 min and 5 min. After
+  the last try the job is left unsaved, so a later run picks it up. Each
+  retry is counted in the history. A 4xx such as a bad key is not retried,
+  and a run you started with **Start** shows its failures at once, as before.
+- **A daily resume cap per applicant** (default 150, under Settings →
+  Automation). Every resume counts — from a plan, **Start** or **Manual** —
+  and once an applicant's cap is reached no more are written for them until
+  local midnight. Jobs are still collected and filtered; nothing is saved for
+  them, so a later run writes them. The history says when and for whom the
+  cap was reached, and counts the jobs it held back.
+- **Answers are checked.** Each answer is held to its profile's quality rules
+  (see *Quality rules*): a plan run writes a failing answer once more, then
+  saves it held for your review if it fails again.
+- **Tokens are counted.** OpenAI's `usage` from every answer is added to the
+  run's history entry, to its (step, title) pair and to the day. The
+  Automation tab shows today's resumes per applicant and the day's tokens.
+
+### Run history and notifications
+
+Every run leaves an entry: a plan's run, a slot skipped or missed, and a run
+you started with **Start**. The last 60 are kept and listed under Settings →
+Automation → **Run history**, newest first, with the run still going at the
+top. Each opens to its (step, title) pairs — board, title and profile — with
+what each came to: cards, new, already applied, not remote, written, written
+again, saved, held, failed, retries and over the daily cap, the reason for
+every failure, hold, skip or block, and the OpenAI tokens the run used.
+
+Each entry is also sent to the collector's `/api/runs` and listed in the
+dashboard's **Runs** view, newest first, each opening to its steps. With the
+backend down the entry waits in the extension and is sent after the next run
+that finds it running; the Run history says how many are still waiting.
+
+A plan's run ends with a desktop notification of one line — "Morning EU: 31
+saved, 4 held, Hipo and eJobs blocked", with the daily cap when it was
+reached. A slot skipped or missed says so too ("Lunch skipped (13:30): a run
+was active"). Clicking it opens the panel on that entry. A run you start
+yourself is not announced: you are there.
+
+## Applying
+
+A plan step with **Apply to the jobs it saves** on hands every job it saves to
+the application queue. For each one BidBot finds the application form, fills
+it from the profile, uploads the job's resume and cover letter, and submits it
+according to the site's mode. The **Job bid** tab shows all of it. A job saved
+another way can be applied to by hand: **Apply** beside it under **Saved jobs**.
+
+### Before the first application
+
+Settings → **Applying** holds, for each profile (saved with it like the rest):
+
+- **Applicant details**: name, email, phone with its dial code, address,
+  LinkedIn, GitHub and portfolio, notice period, earliest start, salary
+  expectation, relocation, work mode, where you may work and where you need
+  sponsorship, languages, and the voluntary diversity questions ("Prefer not
+  to say" picks the form's own option for it).
+- **Stored answers**: the questions you have answered, each a `Q:` line and
+  an `A:` line. A question asked the same way again is answered from here.
+  The first time, **Four common questions first** asks how you heard about
+  jobs, relocation, work mode and start date; **Save answers** or **Skip**.
+- **Preferences**: whether ChatGPT may answer open questions ("Why do you want
+  to join us?"), and whether to tick the attestation, marketing emails and
+  talent pools for you. The consent to process the application is always
+  given; the other boxes stay off unless ticked here.
+- **Other sites**: the common application sites (Greenhouse, Lever, Ashby,
+  Workable, SmartRecruiters, Teamtailor, Recruitee, Personio, BambooHR,
+  Breezy, JOIN) can be filled from the start. **Allow filling on other sites**
+  asks Chrome once for access to every site, so an employer's own careers page
+  can be filled too. Without it, such a job goes to Needs you naming the site.
+
+**Where your details go.** Applicant details and stored answers stay in this
+Chrome profile's storage, which is not encrypted (see *Your API key*). They
+are typed only into the application forms BidBot fills, and each receipt on
+your collector keeps the fields as they were sent. They are never sent to
+OpenAI: a generated answer's request carries the question, the job
+description, and the tailored and master resumes, with nothing added from
+Applicant details or Stored answers. Generated answers are cached per job and
+question, and the receipt marks them as generated.
+
+### Modes
+
+Each application site has one mode, shown and changed under **Sites** in the
+Job bid tab:
+
+- **Automatic**: submits once the final check passes. The default for a site
+  with an adapter (see *Adding an adapter*).
+- **Supervised**: fills to the last step, then waits under **Waiting for
+  approval**. **Approve** brings the tab forward and BidBot presses submit.
+  The default for every other site. **No adapter ships yet, so every site
+  starts supervised.**
+- **Assist**: fills and stops; you submit, then press **Mark applied**.
+
+The **final check** runs on the last step, before anything is pressed: every
+required field holds an answer from an allowed source and reads back as kept;
+no validation message shows; no challenge is on the page; the record is not
+held and not already applied; the applicant's daily application cap is not
+reached; and a minute has passed since the last submission. A failed check
+sends the job to Needs you, naming the check.
+
+**The breaker.** Three engine failures in a row on an automatic site (a value
+that will not stay, a validation error that will not clear, no submit
+control, no confirmation) switch that site to supervised and say so in a
+notification. A sign-in, a challenge or a question for you does not count.
+
+**Never twice.** A record already applied to is skipped before anything
+opens. `submitting` is written before submit is pressed, and a submit is never
+pressed again: after a restart BidBot only looks for the confirmation, and
+without one the job goes to Needs you as *not confirmed*. A site that says
+you have already applied marks the record applied, by you.
+
+**Pace.** At most **Daily application cap (per applicant)** submissions a day
+(default 40, under Settings → Automation); later jobs wait in the queue for
+the next day. Submissions are always at least a minute apart.
+
+### Needs you
+
+Whatever BidBot will not or cannot do goes to **Needs you** in the Job bid
+tab, with the reason: a sign-in, an account to create, a challenge, a
+verification code, an assessment, a form in a language BidBot does not read,
+a question it has no allowed answer for, a validation error, a value the site
+did not keep, no submit control, no confirmation, no application form, an
+apply-by-email posting, a board that asks you to sign in or unlock the job
+before it shows an Apply ("Sign in to apply", "Unlock to apply"), a job that
+takes applications by phone, or a final check that failed.
+
+- **Continue** goes on from where the job stopped. A question gets an answer
+  box; with **Remember for later forms** ticked (the default) the answer is
+  added to the profile's stored answers, and the next form with that question
+  needs no one.
+- **Open tab** brings the job's tab forward. Up to five Needs-you tabs stay
+  open; older ones are closed and **Reopen** opens the job again.
+- **A sign-in** is announced at once in a notification. Sign in in the tab;
+  BidBot looks at it every 10 seconds for 30 minutes and carries on as soon as
+  the form appears, with no second entry.
+- **Apply by email** shows the address, a drafted message and the files.
+  BidBot does not send email.
+- **Mark applied** records it applied by you; **Dismiss** drops the job.
+
+### Receipts
+
+Each application that ends (confirmed, already applied, closed, needs you, or
+not confirmed) is sent to the collector's `/api/applications`: the job, site,
+mode, who submitted, the times, every field with its answer and where the
+answer came from, the files, and a screenshot of the confirmation. A confirmed
+application marks the record applied by BidBot (by you, when you pressed
+Approve or Mark applied); an already-applied page marks it applied by you; a
+closed posting cancels it as closed. The other two leave the record as it was.
+The
+Job bid tab's **Applied** list and the dashboard's Applied column link each
+**receipt**. A run's history entry, and its notification, count the
+applications ("31 saved, 4 held, 24 applied, 3 need you"), and the entry lists
+each one with its outcome.
+
+### What BidBot never does
+
+- Solve, skip or work around a CAPTCHA or any other challenge.
+- Create an account, or read an email or SMS code.
+- Apply through LinkedIn or Indeed, or follow a link to them.
+- Press submit twice for one job.
+
+### Adding an adapter
+
+The engine fills any form on its own; an adapter tells it only what it cannot
+guess for one site, and lets that site start automatic. An adapter ships only
+when the site's saved pages pass.
+
+Pages already saved from real sites, with scripts and personal details
+removed, are in `test/fixtures/apply/`: one posting per board under
+`postings/`, Greenhouse's and Lever's form, confirmation and closed pages, and
+an employer's own form under `vistulo/`. Each file's first comment says where
+it came from. `test/saved-pages.test.mjs` runs on them.
+
+1. Save every step of the site's form, its confirmation, and its
+   already-applied and closed pages under `test/fixtures/apply/<site>/`, with
+   no personal data in them.
+2. Write `apply-<site>.js`, which calls `BidbotApplyKit.use({ name, hosts, … })`
+   with only what the site needs: `formRoot`, `steps`, `setters`, `kindOf`,
+   `dropZone`, `confirmation`, `alreadyApplied`, `closed`, `signIn`,
+   `assessment` (see the top of `content-apply-kit.js`).
+3. Add `{ name, hosts, file: "apply-<site>.js" }` to `ADAPTERS` in
+   `applying.js`, so the file is put into frames BidBot injects the kit into.
+4. In `manifest.json`, add the hosts to `host_permissions`, and to the
+   `content_scripts` entry that loads `pagecheck.js` and
+   `content-apply-kit.js`, with the adapter file after them.
+5. Add a test that walks the saved pages: every field filled and kept, the
+   right files uploaded, the final check passed, submit pressed and the
+   confirmation recognised, and the already-applied and closed pages
+   recognised.
+
 ## What a caught item shows
 
 Every row is a job the collector did **not** already have — duplicates are
@@ -645,6 +928,11 @@ into your prompt. It is reference only — displayed, never sent. A test asserts
 the system message reaching the endpoint is character-for-character your prompt,
 with no contract and no role list added.
 
+The one addition is to the **user** message, and only in a plan run: an answer
+that breaks the profile's quality rules is written once more with a
+`=== CORRECTIONS ===` section after the job description and master resume,
+listing what to fix (see *Quality rules*). The prompt is still sent unchanged.
+
 ### That code is parsed, never run
 
 MV3 forbids `eval` and `new Function` outright, and running text a model wrote
@@ -789,9 +1077,17 @@ Then the job is POSTed as JSON to `http://localhost:4500/save-data`
   "coverletter": "<textarea>Dear hiring manager, …</textarea>",
   "company":     "Acme Corp",
   "job_title":   "Senior Frontend Engineer",
-  "user":        "United States"
+  "user":        "United States",
+  "profile":     "ana",
+  "unique":      true
 }
 ```
+
+A resume held by the quality gate also carries `"hold": true` and
+`"holdReasons": ["Deloitte: 4 bullets, expected 5", …]`. The collector files a
+held job as **pending**, whatever its tab's Automatic setting, and the
+dashboard's review queue shows the reasons. An ordinary save sends neither
+field, so it is the same request as before.
 
 **`user` is whatever Profile's Country name field holds** — plain text, sent
 as typed, so the collector knows which country tab this application belongs
@@ -865,6 +1161,16 @@ to `0` — it is the only place the threshold appears.
 | `presets/eu-fixed-summary.txt` | The summary every EU resume carries |
 | `presets/eu-fullstack-prompt.txt`, `presets/eu-data-engineer-prompt.txt` | The prompts of the two EU templates |
 | `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
+| `automation.js`  | Bid plans, their schedule and title routing: the rules, with no `chrome.*` calls — imported by `background.js` and by the tests |
+| `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
+| `icons/bidbot-128.png` | The run notifications' icon |
+| `pagecheck.js`   | Loaded first in every board's tab: tells a challenge page or a sign-in wall from results, without touching the page |
+| `applylink.js`   | Loaded in every board's tab: finds a posting's Apply control and what it does (on the board, a link out, an email, or something only you can do: sign in, unlock, phone) |
+| `applicant.js`   | Applicant details, stored answers and application preferences on a profile: reading, checking, the values never sent to OpenAI |
+| `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
+| `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
+| `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
+| `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`) |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
 | `sidepanel.js`   | Live rendering |
@@ -1015,6 +1321,41 @@ written to storage. No prompt, no master resume, no job description: this is
 only a "does this key and model answer at all" check, not a rehearsal of a
 real generation. A bad key, a bad model id, or no response inside 20s comes
 back as `Failed: …` with OpenAI's own error message where there is one.
+
+### Quality rules
+
+Under the fixed summary, **Quality rules** say what a good answer must look
+like — every field optional, blank switching its rule off:
+
+- **Roles, one per line**, as `Title | Company | Location | Dates`, in the
+  resume's order: the answer must list exactly these, unchanged (case, spacing
+  and the kind of dash do not count).
+- **Bullets per role**, such as `7/5/5/5/2`.
+- **Skill lines**, and **Words per bullet, at least** (tags such as
+  `<strong>` are not words).
+- **Words never used**, such as `Led, Architected, Collaborated`, matched as
+  whole words in any case in bullets and skill lines — "architecture" is
+  fine.
+- **Headline**, the second item of CONTACT.
+
+Every answer is also checked for placeholders left in it (`{{…}}`, `[X%]`,
+`[Company]`) and, when the profile has a fixed summary, for that summary in
+the built document. **Save** refuses rules it cannot read and says why.
+
+The EU templates ship the rules their prompts ask for: the five fixed roles,
+7/5/5/5/2 bullets, six skill lines, at least 25 words per bullet, no "Led",
+"Architected" or "Collaborated" in any tense, and the headline — "Senior
+Software Engineer" or "Senior Data Engineer".
+
+What happens to an answer that breaks a rule depends on who is watching:
+
+- **A plan run** writes it once more, the broken rules listed after the job
+  description and master resume. If the second answer passes it is saved as
+  usual and the history counts one regeneration; if it breaks a rule again it
+  is saved **held** with the reasons, and stays pending on the dashboard until
+  you approve it.
+- **A run you started** (Start, or Manual) saves it as usual; its row lists
+  each broken rule as a warning.
 
 ## Your API key
 

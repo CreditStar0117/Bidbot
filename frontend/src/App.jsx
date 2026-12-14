@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import CsvImport from './components/CsvImport.jsx';
 import RecordsTable from './components/RecordsTable.jsx';
 import ReviewQueue from './components/ReviewQueue.jsx';
+import RunsView from './components/RunsView.jsx';
 import SheetSettings from './components/SheetSettings.jsx';
 import TabTrend from './components/TabTrend.jsx';
 import UserTabs from './components/UserTabs.jsx';
@@ -15,6 +16,7 @@ export default function App() {
     users,
     records,
     sheetSettings,
+    runs,
     connected,
     save,
     approve,
@@ -285,6 +287,8 @@ export default function App() {
         onSendToSheet={sheetSync.sendRow}
         onDismissSheetError={sheetSync.dismissError}
       />
+
+      <RunsView runs={runs} />
     </div>
   );
 }

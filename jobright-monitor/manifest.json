@@ -6,7 +6,7 @@
 
   "minimum_chrome_version": "116",
 
-  "permissions": ["storage", "alarms", "tabs", "scripting", "sidePanel"],
+  "permissions": ["storage", "alarms", "tabs", "scripting", "sidePanel", "notifications", "webNavigation"],
   "host_permissions": [
     "https://jobright.ai/*",
     "https://*.jobright.ai/*",
@@ -30,10 +30,25 @@
     "https://remjobs.works/*",
     "https://firstengineer.work/*",
     "https://www.firstengineer.work/*",
+    "https://boards.greenhouse.io/*",
+    "https://job-boards.eu.greenhouse.io/*",
+    "https://jobs.lever.co/*",
+    "https://jobs.eu.lever.co/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://apply.workable.com/*",
+    "https://jobs.smartrecruiters.com/*",
+    "https://*.teamtailor.com/*",
+    "https://*.recruitee.com/*",
+    "https://*.jobs.personio.de/*",
+    "https://*.jobs.personio.com/*",
+    "https://*.bamboohr.com/*",
+    "https://*.breezy.hr/*",
+    "https://join.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://api.openai.com/*"
   ],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
 
   "background": {
     "service_worker": "background.js",
@@ -43,70 +58,92 @@
   "content_scripts": [
     {
       "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://jobs.eu.lever.co/*",
+        "https://jobs.ashbyhq.com/*",
+        "https://apply.workable.com/*",
+        "https://jobs.smartrecruiters.com/*",
+        "https://*.teamtailor.com/*",
+        "https://*.recruitee.com/*",
+        "https://*.jobs.personio.de/*",
+        "https://*.jobs.personio.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.breezy.hr/*",
+        "https://join.com/*"
+      ],
+      "js": ["pagecheck.js", "content-apply-kit.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
         "https://jobright.ai/*",
         "https://*.jobright.ai/*"
       ],
-      "js": ["workplace.js", "content.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://www.dice.com/*"],
-      "js": ["workplace.js", "content-dice.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-dice.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://www.glassdoor.com/*"],
-      "js": ["workplace.js", "content-glassdoor.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-glassdoor.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://himalayas.app/*"],
-      "js": ["workplace.js", "content-himalayas.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-himalayas.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://builtin.com/*"],
-      "js": ["workplace.js", "content-builtin.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-builtin.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://jobgether.com/*"],
-      "js": ["workplace.js", "content-jobgether.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-jobgether.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://my.greenhouse.io/*", "https://job-boards.greenhouse.io/*"],
-      "js": ["workplace.js", "content-greenhouse.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-greenhouse.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://www.bestjobs.eu/*", "https://bestjobs.eu/*"],
-      "js": ["workplace.js", "content-eu-kit.js", "content-bestjobs.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-bestjobs.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://devjob.ro/*", "https://www.devjob.ro/*"],
-      "js": ["workplace.js", "content-eu-kit.js", "content-devjob.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-devjob.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://www.ejobs.ro/*", "https://ejobs.ro/*"],
-      "js": ["workplace.js", "content-eu-kit.js", "content-ejobs.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-ejobs.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://www.hipo.ro/*", "https://hipo.ro/*"],
-      "js": ["workplace.js", "content-eu-kit.js", "content-hipo.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-hipo.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://www.remjobs.works/*", "https://remjobs.works/*"],
-      "js": ["workplace.js", "content-eu-kit.js", "content-remjobs.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-remjobs.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["https://firstengineer.work/*", "https://www.firstengineer.work/*"],
-      "js": ["workplace.js", "content-eu-kit.js", "content-firstengineer.js"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-firstengineer.js"],
       "run_at": "document_idle"
     }
   ],

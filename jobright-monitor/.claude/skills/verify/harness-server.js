@@ -86,7 +86,9 @@ const TYPES = {
 
 const STUB = `<script>
 window.__bgListeners = [];
-window.__storage = {};
+// A test can seed storage before anything loads (window.__seedStorage, set by
+// a script added to the new document); otherwise it starts empty.
+window.__storage = window.__seedStorage || {};
 window.__session = {};
 
 // Any chrome.* the stub does not model (alarms, tabs, scripting, sidePanel,

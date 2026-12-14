@@ -7,6 +7,8 @@ import { APPLY_STATUSES, Store } from './db.js';
 import { excerpt } from './html.js';
 import { resumeHtml } from './resumeTemplate.js';
 import { FILED_KINDS, removeFiles, storeSubmission } from './storage.js';
+import { resumeDocx } from './docx.js';
+import path from 'node:path';
 
 const store = new Store(config.dbFile);
 
@@ -63,6 +65,7 @@ const snapshot = () => ({
   users: store.listUsers().map(userJson),
   records: store.list({ limit: 0, order: 'asc' }),
   sheetSettings: store.getSheetSettings(),
+  runs: store.listRuns({ limit: 200 }),
 });
 
 const pushRecord = (record) => {
@@ -75,7 +78,8 @@ const pushRemoved = (ids, files) => {
 
 /** Paths a record points at, in the archive -- the .docx among them, so that
     deleting a record takes every file it made with it. */
-const filesOf = (record) => FILED_KINDS.map((kind) => record[`${kind}_path`]).filter(Boolean);
+const filesOf = (record) =>
+  [...FILED_KINDS.map((kind) => record[`${kind}_path`]), record.cover_docx_path].filter(Boolean);
 
 /* --- ingest ---------------------------------------------------------------- */
 
@@ -120,6 +124,8 @@ async function fileSubmission(id, { company, jobTitle, jobUrl, documents, date }
       isTaken: (candidate) => store.dirPathTaken(candidate),
     });
     store.dropDraft(id);
+    // Kept for the cover letter's Word copy, built when a form first asks.
+    store.setCoverSource(id, documents.cover || null);
     const record = store.markSaved(id, stored);
     console.log(`[saved] #${id} ${company} — ${jobTitle} -> ${stored.dir || 'nothing to file'}`);
     pushRecord(record);
@@ -203,6 +209,15 @@ app.post('/save-data', async (req, res) => {
     });
   }
 
+  // Optional: BidBot held this for a person to look at -- an answer that failed
+  // its profile's quality rules twice. A held submission waits in the review
+  // queue whatever its tab's Automatic setting, with the reasons shown there.
+  // Nothing here leaves the request as it always was.
+  const hold = body.hold === true || /^(1|true|yes)$/i.test(String(body.hold ?? ''));
+  const holdReasons = hold && Array.isArray(body.holdReasons)
+    ? body.holdReasons.map((reason) => String(reason ?? '').trim()).filter(Boolean).slice(0, 50)
+    : [];
+
   const userName = String(body.user || '').trim();
   const user = userName ? store.findOrCreateUser(userName, { auto: config.autoByDefault }) : null;
   // A brand-new tab made in passing here still needs telling to every open
@@ -210,7 +225,7 @@ app.post('/save-data', async (req, res) => {
   // import that names a tab nobody has created yet files rows into a tab
   // that never appears in the strip until the page is reloaded.
   if (user) pushUser(user);
-  const auto = user ? Boolean(user.auto) : false;
+  const auto = user && !hold ? Boolean(user.auto) : false;
 
   // A submission may carry no documents at all. A row imported from a
   // spreadsheet of applications already made is a note about a posting with
@@ -227,6 +242,7 @@ app.post('/save-data', async (req, res) => {
     createdAt: date ? date.toISOString() : undefined,
     sent,
     profile: applicant,
+    holdReasons: hold ? holdReasons : null,
   });
 
   if (!auto) {
@@ -236,7 +252,7 @@ app.post('/save-data', async (req, res) => {
     store.saveDraft(id, documents);
     const record = store.get(id);
     pushRecord(record);
-    console.log(`[queued] #${id} ${company} — ${jobTitle}`);
+    console.log(`[${hold ? 'held' : 'queued'}] #${id} ${company} — ${jobTitle}${holdReasons.length ? ` (${holdReasons.join('; ')})` : ''}`);
     return res.status(202).json({ ok: true, id, mode: 'check', status: 'pending', record });
   }
 
@@ -379,6 +395,164 @@ app.post('/api/records/:id/apply-status', (req, res) => {
   res.json({ ok: true, record });
 });
 
+/* --- receipts ----------------------------------------------------------------
+   What BidBot did with a record's application (automate-bid-bot, design
+   decision 15).
+
+     POST /api/applications              one outcome, with its fields, files and screenshot
+     GET  /api/records/:id/applications  a record's receipts, newest first
+     GET  /api/applications/:id          one receipt
+     GET  /api/applications/:id/screenshot   the confirmation, as BidBot saw it
+     GET  /api/applications/:id/view     the receipt as a page, for the dashboard
+
+   A confirmed application marks the record applied, by BidBot or by the
+   person (after Approve, or by hand); the site's own "already applied"
+   marks it applied by the person; a closed posting cancels it with the
+   reason "closed". Needs-you and unconfirmed outcomes change nothing on the
+   record: they are kept so a site's failures can be counted. */
+
+const APPLICATION_OUTCOMES = ['confirmed', 'needs-you', 'not-confirmed', 'already-applied', 'closed'];
+const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+
+const receiptText = (v, max = 2000) => (v === null || v === undefined ? null : String(v).slice(0, max));
+
+function receiptFields(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 300).map((f) => ({
+    question: receiptText(f?.question, 500) || '',
+    answer: receiptText(f?.answer, 4000) ?? '',
+    source: receiptText(f?.source, 40),
+    ...(f?.required !== undefined ? { required: !!f.required } : {}),
+    ...(f?.kept !== undefined ? { kept: f.kept !== false } : {}),
+  }));
+}
+
+function receiptFiles(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 20).map((f) => ({
+    name: receiptText(f?.name, 300) || '',
+    type: receiptText(f?.type, 120),
+    which: receiptText(f?.which, 20),
+  }));
+}
+
+/** The confirmation's screenshot: in the record's folder, else under receipts/. */
+function saveScreenshot(record, applicationId, dataUrl) {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) return null;
+  const bytes = Buffer.from(m[1], 'base64');
+  if (!bytes.length || bytes.length > MAX_SCREENSHOT_BYTES) return null;
+  const dir = record.dir_path && fs.existsSync(record.dir_path) ? record.dir_path : path.join(config.dataRoot, 'receipts');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, record.dir_path ? `application-${applicationId}.png` : `${record.id}-${applicationId}.png`);
+  fs.writeFileSync(file, bytes);
+  return file;
+}
+
+app.post('/api/applications', (req, res) => {
+  const body = req.body || {};
+  const recordId = Number(body.record_id);
+  const record = Number.isInteger(recordId) ? store.get(recordId) : null;
+  if (!record) return res.status(404).json({ ok: false, error: 'No such record' });
+  const outcome = String(body.outcome || '');
+  if (!APPLICATION_OUTCOMES.includes(outcome)) {
+    return res.status(400).json({ ok: false, error: `outcome must be one of ${APPLICATION_OUTCOMES.join(', ')}` });
+  }
+  const submittedBy = ['bidbot', 'person'].includes(body.submitted_by) ? body.submitted_by : null;
+
+  let application = store.addApplication({
+    recordId,
+    outcome,
+    reason: receiptText(body.reason),
+    site: receiptText(body.site, 300),
+    adapter: receiptText(body.adapter, 60),
+    url: receiptText(body.url),
+    mode: receiptText(body.mode, 20),
+    submittedBy,
+    startedAt: receiptText(body.started_at, 40),
+    submittedAt: receiptText(body.submitted_at, 40),
+    confirmedAt: receiptText(body.confirmed_at, 40),
+    confirmation: receiptText(body.confirmation, 500),
+    fields: receiptFields(body.fields),
+    files: receiptFiles(body.files),
+  });
+  try {
+    const shot = body.screenshot ? saveScreenshot(record, application.id, body.screenshot) : null;
+    if (shot) application = store.setApplicationScreenshot(application.id, shot);
+  } catch (err) {
+    console.warn(`[receipt] #${recordId}: the screenshot could not be kept: ${err.message}`);
+  }
+
+  let updated = record;
+  if (outcome === 'confirmed') {
+    updated = store.setApplyStatus(recordId, 'applied', { by: submittedBy || 'bidbot', receiptId: application.id });
+  } else if (outcome === 'already-applied') {
+    updated = store.setApplyStatus(recordId, 'applied', { by: 'person', reason: application.reason, receiptId: application.id });
+  } else if (outcome === 'closed') {
+    updated = store.setApplyStatus(recordId, 'cancelled', { reason: 'closed', receiptId: application.id });
+  }
+  if (updated !== record) pushRecord(updated);
+  console.log(`[receipt] #${recordId} ${record.company}: ${outcome}${application.reason ? ` — ${application.reason}` : ''}`);
+  res.status(201).json({ ok: true, application, record: updated });
+});
+
+app.get('/api/records/:id/applications', (req, res) => {
+  const record = store.get(Number(req.params.id));
+  if (!record) return res.status(404).json({ ok: false, error: 'No such record' });
+  res.json({ ok: true, applications: store.applicationsFor(record.id) });
+});
+
+app.get('/api/applications/:id', (req, res) => {
+  const application = store.getApplication(Number(req.params.id));
+  if (!application) return res.status(404).json({ ok: false, error: 'No such receipt' });
+  res.json({ ok: true, application });
+});
+
+app.get('/api/applications/:id/screenshot', (req, res) => {
+  const application = store.getApplication(Number(req.params.id));
+  if (!application?.screenshot_path || !fs.existsSync(application.screenshot_path)) {
+    return res.status(404).json({ ok: false, error: 'No screenshot' });
+  }
+  res.type('png').sendFile(path.resolve(application.screenshot_path));
+});
+
+const escapeHtml = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const SOURCE_NAMES = {
+  details: 'your details',
+  stored: 'a stored answer',
+  derived: 'the master resume',
+  option: 'matched to an option',
+  generated: 'generated',
+  person: 'you, in Needs you',
+  record: "the record's documents",
+};
+
+app.get('/api/applications/:id/view', (req, res) => {
+  const a = store.getApplication(Number(req.params.id));
+  if (!a) return res.status(404).type('text').send('No such receipt');
+  const record = store.get(a.record_id);
+  const who = a.submitted_by === 'person' ? 'you' : a.submitted_by === 'bidbot' ? 'BidBot' : '—';
+  const rows = a.fields
+    .map((f) => `<tr><td>${escapeHtml(f.question)}</td><td>${escapeHtml(f.answer)}</td><td>${escapeHtml(SOURCE_NAMES[f.source] || f.source || '')}</td></tr>`)
+    .join('');
+  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Receipt #${a.id}</title>
+<style>body{font:14px/1.5 system-ui,sans-serif;margin:24px;max-width:960px;color:#1f2937}h1{font-size:20px}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}
+dt{font-weight:600}dd{margin:0 0 6px}img{max-width:100%;border:1px solid #e5e7eb;margin-top:12px}</style></head><body>
+<h1>${escapeHtml(record?.company || '')} — ${escapeHtml(record?.job_title || '')}</h1>
+<dl>
+<dt>Outcome</dt><dd>${escapeHtml(a.outcome)}${a.reason ? ` — ${escapeHtml(a.reason)}` : ''}</dd>
+<dt>Submitted by</dt><dd>${escapeHtml(who)}${a.mode ? ` (${escapeHtml(a.mode)})` : ''}</dd>
+<dt>Site</dt><dd>${escapeHtml(a.site || '')}${a.url ? ` · <a href="${escapeHtml(a.url)}">${escapeHtml(a.url)}</a>` : ''}</dd>
+<dt>Started · submitted · confirmed</dt><dd>${escapeHtml(a.started_at || '—')} · ${escapeHtml(a.submitted_at || '—')} · ${escapeHtml(a.confirmed_at || '—')}</dd>
+${a.confirmation ? `<dt>Confirmation</dt><dd>${escapeHtml(a.confirmation)}</dd>` : ''}
+<dt>Files</dt><dd>${a.files.map((f) => escapeHtml(f.name)).join(', ') || '—'}</dd>
+</dl>
+<table><thead><tr><th>Question</th><th>Answer</th><th>From</th></tr></thead><tbody>${rows}</tbody></table>
+${a.screenshot_path ? `<img src="/api/applications/${a.id}/screenshot" alt="The confirmation as BidBot saw it">` : ''}
+</body></html>`);
+});
+
 /* --- users --------------------------------------------------------------------
    One row per tab the archive tracks -- a country a human is applying from,
    shown in the dashboard as a tab, each with its own Automatic/Human-check
@@ -513,22 +687,25 @@ const wantsFiles = (req) => /^(1|true|yes)$/i.test(String(req.query.files ?? req
 
 app.delete('/api/records/:id', async (req, res) => {
   const id = Number(req.params.id);
+  const shots = store.applicationsFor(id).map((a) => a.screenshot_path).filter(Boolean);
   const record = store.remove(id);
   if (!record) return res.status(404).json({ ok: false, error: 'No such record' });
 
-  const removed = wantsFiles(req) ? await removeFiles(filesOf(record), config.dataRoot) : [];
+  const removed = wantsFiles(req) ? await removeFiles([...filesOf(record), ...shots], config.dataRoot) : [];
   console.log(`[deleted] #${id} ${record.company}${removed.length ? ` and ${removed.length} file(s)` : ''}`);
   pushRemoved([id], removed.length);
   res.json({ ok: true, ids: [id], filesRemoved: removed.length });
 });
 
 app.delete('/api/records', async (req, res) => {
+  const shots = store.allScreenshots();
   const records = store.removeAll();
   if (records.length === 0) return res.json({ ok: true, ids: [], filesRemoved: 0 });
 
   let removed = [];
   if (wantsFiles(req)) {
     for (const record of records) removed = removed.concat(await removeFiles(filesOf(record), config.dataRoot));
+    removed = removed.concat(await removeFiles(shots, config.dataRoot));
   }
   const ids = records.map((record) => record.id);
   console.log(`[deleted] ${ids.length} record(s)${removed.length ? ` and ${removed.length} file(s)` : ''}`);
@@ -542,6 +719,27 @@ app.get('/api/health', (_req, res) =>
   res.json({ ok: true, dataRoot: config.dataRoot, uptimeSec: Math.round(process.uptime()) }));
 
 app.get('/api/state', (_req, res) => res.json(snapshot()));
+
+/**
+ * BidBot's run history.
+ *
+ *   POST /api/runs  { entry }   one entry as the extension recorded it
+ *   GET  /api/runs?limit=N      newest first
+ *
+ * An entry the extension could not send waits there and comes with a later
+ * one, so the same entry may arrive twice: it replaces the copy kept.
+ */
+app.post('/api/runs', (req, res) => {
+  const entry = req.body?.entry;
+  if (!entry || typeof entry !== 'object' || !entry.id || !Array.isArray(entry.pairs ?? [])) {
+    return res.status(400).json({ ok: false, error: 'entry with an id is required' });
+  }
+  const run = store.saveRun(entry);
+  broadcast('run', { run });
+  return res.json({ ok: true, id: run.id });
+});
+
+app.get('/api/runs', (req, res) => res.json({ ok: true, runs: store.listRuns({ limit: req.query.limit }) }));
 
 app.get('/api/records', (req, res) => {
   // `limit=0` or `limit=all` is the whole log; anything else caps at that many.
@@ -587,6 +785,81 @@ app.get('/api/records/:id/file/:kind', (req, res) => {
   // A .docx is downloaded rather than displayed; the browser has no view for it.
   const disposition = /\.docx$/i.test(name) ? 'attachment' : 'inline';
   res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(name)}"`);
+  fs.createReadStream(file).pipe(res);
+});
+
+/* --- files for an application form ---------------------------------------------
+   GET /api/records/:id/files/{resume|cover}.{pdf|docx}
+
+   What BidBot uploads into an application form. The PDFs are the filed files,
+   byte for byte. A Word copy is for a form that will not take a PDF: the
+   resume's is written when the record is filed; the cover letter's is built
+   from the filed letter the first time one is asked for, and kept beside the
+   PDFs from then on. A record still waiting for review has nothing filed yet. */
+
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+const decodeEntities = (text) =>
+  text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;/g, "'")
+    .replace(/&amp;/g, '&');
+
+const escapeText = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The filed cover letter as paragraphs, for its Word copy. BidBot files the
+    letter as the text of a <textarea>; anything else is taken as markup. */
+function coverParagraphs(source) {
+  const box = /<textarea[^>]*>([\s\S]*?)<\/textarea>/i.exec(source);
+  if (!box) return source;
+  return decodeEntities(box[1])
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) => `<p>${escapeText(block).replace(/\n/g, '<br>')}</p>`)
+    .join('\n');
+}
+
+async function coverDocx(record) {
+  if (record.cover_docx_path && fs.existsSync(record.cover_docx_path)) return record.cover_docx_path;
+  const source = store.getCoverSource(record.id);
+  if (!source || !record.dir_path) return null;
+  const file = path.join(record.dir_path, 'cover.docx');
+  await fs.promises.writeFile(file, resumeDocx(coverParagraphs(source)));
+  store.setCoverDocx(record.id, file);
+  console.log(`[docx] #${record.id} cover.docx built in ${record.dir_path}`);
+  return file;
+}
+
+app.get('/api/records/:id/files/:name', async (req, res) => {
+  const want = /^(resume|cover)\.(pdf|docx)$/.exec(req.params.name);
+  if (!want) {
+    return res.status(400).json({ ok: false, error: 'ask for resume.pdf, resume.docx, cover.pdf or cover.docx' });
+  }
+  const [, kind, ext] = want;
+  const record = store.get(Number(req.params.id));
+  if (!record) return res.status(404).json({ ok: false, error: 'No such record' });
+  if (record.status !== 'saved') {
+    return res.status(409).json({ ok: false, status: record.status, error: `nothing is filed yet: the record is ${record.status}` });
+  }
+
+  let file = null;
+  try {
+    if (ext === 'pdf') file = record[`${kind}_path`];
+    else if (kind === 'resume') file = record.resume_docx_path;
+    else file = await coverDocx(record);
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: `could not build ${kind}.docx: ${error.message}` });
+  }
+  if (!file || !fs.existsSync(file) || path.extname(file).toLowerCase() !== `.${ext}`) {
+    return res.status(404).json({ ok: false, error: `this record has no ${kind}.${ext}` });
+  }
+
+  res.setHeader('Content-Type', ext === 'pdf' ? 'application/pdf' : DOCX_TYPE);
+  res.setHeader('Content-Length', fs.statSync(file).size);
+  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(path.basename(file))}"`);
   fs.createReadStream(file).pipe(res);
 });
 

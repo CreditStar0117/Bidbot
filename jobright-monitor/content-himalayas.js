@@ -166,6 +166,8 @@ function main() {
     post({
       type: "FEED_STATUS",
       status: {
+        // A bot check or sign-in wall instead of results (pagecheck.js).
+        blocked: globalThis.BidbotPageCheck?.blocked() ?? null,
         streaming,
         harvesting,
         total: found.size,
@@ -301,6 +303,14 @@ function main() {
   // ==========================================================================
 
   function start(options = {}) {
+    // A bot check or sign-in wall: say so and read nothing. Nothing on the
+    // page is clicked or scrolled — it is the person's to pass.
+    const wall = globalThis.BidbotPageCheck?.blocked();
+    if (wall) {
+      status({ harvestComplete: true });
+      return { ok: true, total: found.size, url: location.href, blocked: wall };
+    }
+
     streaming = true;
     status({ started: true });
     harvest(options);
@@ -386,7 +396,7 @@ function main() {
         return true;
 
       case "PING":
-        sendResponse({ ok: true, url: location.href, streaming, total: found.size });
+        sendResponse({ ok: true, url: location.href, streaming, total: found.size, blocked: globalThis.BidbotPageCheck?.blocked() ?? null });
         return false;
 
       case "START_STREAM":
