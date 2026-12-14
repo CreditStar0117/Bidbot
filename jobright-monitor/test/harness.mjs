@@ -89,7 +89,9 @@ export function createChrome() {
     // tabId -> function(message, tab) answering what a content script would
     pages: new Map(),
     // url -> function(message, tab) for tabs created later
-    pageFor: (_url) => null
+    pageFor: (_url) => null,
+    // url -> false for a tab that never finishes loading
+    loads: (_url) => true
   };
 
   const area = (bag) => ({
@@ -164,7 +166,8 @@ export function createChrome() {
       async create(opts) {
         const id = state.nextTabId++;
         const windowId = opts.windowId ?? 1;
-        const tab = { id, url: opts.url, status: "complete", active: !!opts.active, windowId, openerTabId: opts.openerTabId };
+        const status = state.loads(opts.url) === false ? "loading" : "complete";
+        const tab = { id, url: opts.url, status, active: !!opts.active, windowId, openerTabId: opts.openerTabId };
         state.tabs.set(id, tab);
         for (const fn of [...state.listeners.tabCreated]) fn({ ...tab });
         return { ...tab };
@@ -387,7 +390,7 @@ export function quiet() {
 // A board tab: answers PING and START_STREAM like a content script, then
 // streams the cards it has for the searched title and reports its harvest
 // complete. `cards(title)` gives the cards for a title.
-export function fakeBoards(state, worker, { cards, delayMs = 5, signedOut = false } = {}) {
+export function fakeBoards(state, worker, { cards, delayMs = 5, signedOut = false, blocked = () => null } = {}) {
   const streams = [];
   const previous = state.pageFor;
   state.pageFor = (url, tab) => {
@@ -405,7 +408,10 @@ export function fakeBoards(state, worker, { cards, delayMs = 5, signedOut = fals
               worker().fromTab(t.id, { type: "JOB_FOUND", job: card });
               await sleep(delayMs);
             }
-            worker().fromTab(t.id, { type: "FEED_STATUS", status: { harvestComplete: true, signedOut } });
+            worker().fromTab(t.id, {
+              type: "FEED_STATUS",
+              status: { harvestComplete: true, signedOut, total: list.length, blocked: blocked(title, message.options?.source) }
+            });
           }, delayMs);
           return { ok: true, total: 0, url: t.url };
         }

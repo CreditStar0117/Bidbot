@@ -146,6 +146,20 @@ try {
     assert.equal(r.status, "No plan is scheduled.");
   });
 
+  await test("4.3 the daily resume cap shows 150, saves an edit, and today's use is listed", async () => {
+    const r = await panel.run(async () => {
+      const { $, until, text, send } = window.h;
+      const shown = { cap: $("resumeCap").value, today: text($("usageToday")) };
+      $("resumeCap").value = "40";
+      $("resumeCap").dispatchEvent(new Event("change"));
+      await until(async () => (await send({ type: "GET_AUTOMATION" })).resumeCap === 40);
+      await send({ type: "SET_AUTOMATION", patch: { resumeCap: 150 } });
+      return shown;
+    });
+    assert.equal(r.cap, "150");
+    assert.equal(r.today, "Today: no resumes written yet.");
+  });
+
   await panel.shot(path.join(shots, "bidbot-automation.png"));
   await test("2.2 no errors in the page", async () => {
     assert.deepEqual(panel.problems, []);

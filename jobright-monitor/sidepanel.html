@@ -308,6 +308,13 @@
           long after its time; later than that, it is recorded as missed. Chrome must be open for a
           plan to start.</p>
 
+        <label class="field-label" for="resumeCap">Daily resume cap (per applicant)</label>
+        <input id="resumeCap" type="number" min="1" max="10000" step="10" inputmode="numeric">
+        <p class="hint">Once this many resumes have been written for an applicant in a day — by a plan,
+          Start or Manual — no more are written for them until midnight. Jobs are still collected; a
+          later run writes them.</p>
+        <p id="usageToday" class="hint usage-today"></p>
+
         <h3 class="form-section">Plans</h3>
         <ul id="planList" class="plan-list"></ul>
         <p id="planListEmpty" class="hint">No plans yet. A plan is a list of steps — a board, the titles to

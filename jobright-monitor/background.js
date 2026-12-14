@@ -159,6 +159,9 @@ const EU_KIT = "content-eu-kit.js";
 // Loaded into every board's tab before the board's own script(s): the
 // work-type vocabulary the scripts read cards and postings with.
 const WORKPLACE_SCRIPT = "workplace.js";
+// Says whether a tab shows a bot check or a sign-in wall instead of the page;
+// injected beside workplace.js into every board's tab.
+const PAGECHECK_SCRIPT = "pagecheck.js";
 
 // Only the searchable boards with a search page take the title in the url;
 // Jobright's, Greenhouse's and DevJob's are fixed.
@@ -787,7 +790,7 @@ async function ensureContentScript(tabId, { attempts = 5, gapMs = 300, signal, s
       // preceded by the work-type reader they all share.
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: false },
-        files: [WORKPLACE_SCRIPT, ...[].concat(script)]
+        files: [WORKPLACE_SCRIPT, PAGECHECK_SCRIPT, ...[].concat(script)]
       });
     } catch (err) {
       lastError = err; // navigated mid-inject, or not an injectable page
@@ -1293,6 +1296,145 @@ function queueStatus(extra = {}) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// The daily resume cap and token use
+//
+// Every resume written counts against its applicant's day — from a plan, a
+// run started with Start, or Manual mode alike — and once the day's cap is
+// reached no more are written for that applicant until local midnight. Jobs
+// are still collected and filtered; nothing is saved for them, so a later run
+// picks them up. OpenAI's `usage` from every answer is added to the day and to
+// the run's history entry. Tokens are recorded, not capped.
+// ---------------------------------------------------------------------------
+
+const DEFAULT_RESUME_CAP = 150;
+const USAGE_DAYS_KEPT = 31;
+
+// The local calendar day, YYYY-MM-DD: the cap starts again at local midnight.
+function dayKey(ms = Date.now()) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const applicantOf = (profile) => String(profile?.applicant || "").trim() || "(no applicant)";
+const emptyTokens = () => ({ prompt: 0, completion: 0, total: 0 });
+
+async function getUsageDays() {
+  const { usageDays = {} } = await chrome.storage.local.get("usageDays");
+  return usageDays;
+}
+
+const dayIn = (days, key = dayKey()) => (days[key] ??= { resumes: {}, tokens: emptyTokens() });
+
+// Read, change and write one at a time: the queue and Manual mode can both
+// finish a resume at the same moment.
+let usageChain = Promise.resolve();
+function updateToday(change) {
+  const next = usageChain.then(async () => {
+    const days = await getUsageDays();
+    change(dayIn(days));
+    const kept = Object.keys(days).sort().slice(-USAGE_DAYS_KEPT);
+    await chrome.storage.local.set({ usageDays: Object.fromEntries(kept.map((k) => [k, days[k]])) });
+  });
+  usageChain = next.catch(() => {});
+  return next;
+}
+
+async function usageToday() {
+  return { date: dayKey(), ...dayIn(await getUsageDays()) };
+}
+
+// Where a profile's applicant stands today.
+async function capFor(profile) {
+  const cap = (await getAutomation()).resumeCap;
+  const applicant = applicantOf(profile);
+  const count = (await usageToday()).resumes[applicant] || 0;
+  return { applicant, cap, count, reached: count >= cap };
+}
+
+const capText = (c) => `${c.applicant} has reached today's cap of ${c.cap} resumes`;
+
+// What a job gets instead of a resume once its applicant's cap is reached.
+const cappedResume = (c, then) => ({
+  ok: false,
+  capped: true,
+  applicant: c.applicant,
+  cap: c.cap,
+  error: `${capText(c)} — ${then}`
+});
+
+function tokensOf(usage) {
+  const prompt = Number(usage?.prompt_tokens) || 0;
+  const completion = Number(usage?.completion_tokens) || 0;
+  return { prompt, completion, total: Number(usage?.total_tokens) || prompt + completion };
+}
+
+function addTokens(into, t) {
+  into.prompt += t.prompt;
+  into.completion += t.completion;
+  into.total += t.total;
+}
+
+// One answer's tokens, added to the day and, for a job in a run, to its run.
+async function countTokens(usage, job = null) {
+  if (!usage) return;
+  const t = tokensOf(usage);
+  await updateToday((day) => addTokens(day.tokens, t));
+  if (job) await noteTokens(job, t);
+}
+
+async function countResume(profile) {
+  const applicant = applicantOf(profile);
+  await updateToday((day) => {
+    day.resumes[applicant] = (day.resumes[applicant] || 0) + 1;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Retries in a plan run
+//
+// Nobody is watching a plan run to press Start again, so a failure that is the
+// moment's and not the job's is tried again before the job is given up on: no
+// response at all, OpenAI saying it is busy (429) or failing on its side
+// (5xx), a posting tab that never finished loading. Three more tries, after
+// these waits. A run started from the panel is not held up: its failures are
+// shown at once, as before.
+//
+// After the last try the job is left as it is — nothing reached the collector,
+// so /get-item still says it is missing and a later run picks it up.
+// ---------------------------------------------------------------------------
+
+const RETRY_DELAYS_MS = [30 * 1000, 2 * 60 * 1000, 5 * 60 * 1000];
+
+const waitText = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
+
+// `attempt` returns a result: { ok, error, transient, stopped }. Returns the
+// first that is not transient, or the last one, its error saying the job was
+// left for a later run.
+async function withRetries(job, signal, what, attempt) {
+  for (let tries = 0; ; tries++) {
+    const result = await attempt();
+    if (!result?.transient || result.stopped || signal?.aborted) return result;
+    if (!planOn(await getPlanRun())) return result;
+    if (tries >= RETRY_DELAYS_MS.length) {
+      return { ...result, error: `${result.error} — tried ${tries + 1} times; left for a later run` };
+    }
+    const delay = RETRY_DELAYS_MS[tries];
+    console.warn(`[jobright] ${what} for "${job.title}" failed (${result.error}) — trying again in ${waitText(delay)}`);
+    await note(job, "retries");
+    queueStatus({ current: `${job.title} — ${what} failed, trying again in ${waitText(delay)}` });
+    try {
+      await wait(delay, signal);
+    } catch {
+      return { ok: false, stopped: true, error: STOPPED };
+    }
+  }
+}
+
+// A posting tab that did not load: its load timed out, or Chrome is showing
+// its own error page (no connection, DNS) where the page should be.
+const tabDidNotLoad = (message) => /timed out loading|showing error page|ERR_[A-Z_]+/i.test(message);
+
 async function drain() {
   if (draining) return;
   draining = true;
@@ -1328,14 +1470,15 @@ async function drain() {
         }
       }
 
-      let detail;
-      try {
-        detail = await visitJob(job, signal);
-      } catch (err) {
-        detail = wasStopped(err)
-          ? { ok: false, stopped: true }
-          : { ok: false, error: err?.message || String(err) };
-      }
+      const detail = await withRetries(job, signal, "reading the posting", async () => {
+        try {
+          return await visitJob(job, signal);
+        } catch (err) {
+          if (wasStopped(err)) return { ok: false, stopped: true };
+          const error = err?.message || String(err);
+          return { ok: false, error, transient: tabDidNotLoad(error) };
+        }
+      });
 
       // Remote only, once more on the posting itself. A job that turns out
       // hybrid or on-site is reported and goes no further: no resume is
@@ -1354,9 +1497,16 @@ async function drain() {
       if (saveEnabled && detail.ok && !detail.isLinkedIn && !detail.notRemote) {
         queueStatus({ current: `${job.title} — writing resume` });
         const profile = await profileForJob(job);
-        detail.resume = profile
-          ? await generateResume(profile, detail, signal)
-          : { ok: false, error: `the profile "${job.profileName}" this job was routed to is no longer saved` };
+        const cap = profile && (await capFor(profile));
+        if (!profile) {
+          detail.resume = { ok: false, error: `the profile "${job.profileName}" this job was routed to is no longer saved` };
+        } else if (cap.reached) {
+          detail.resume = cappedResume(cap, "not written; a later run picks this job up");
+        } else {
+          detail.resume = await withRetries(job, signal, "writing the resume", () => generateResume(profile, detail, signal));
+          await countTokens(detail.resume.usage, job);
+          if (detail.resume.ok) await countResume(profile);
+        }
         if (detail.resume.ok) {
           generatedCount++;
           await note(job, "generated");
@@ -1367,7 +1517,7 @@ async function drain() {
         // which also means /get-item still reports it missing, so the next
         // run picks it up and tries again.
         if (detail.resume.ok) {
-          detail.save = await saveJob(job, detail, signal, profile);
+          detail.save = await withRetries(job, signal, "saving", () => saveJob(job, detail, signal, profile));
           if (detail.save.ok) savedCount++;
           // The duplicate check that let this job through did not answer
           // cleanly — worth surfacing, but not worth withholding the job over.
@@ -1396,6 +1546,7 @@ async function drain() {
       // The run's history: saved, or why not.
       if (detail.save?.ok) await note(job, "saved");
       else if (!detail.ok) await note(job, "failed", detail.error || "the posting could not be read");
+      else if (detail.resume?.capped) await noteCapped(job, detail.resume);
       else if (detail.resume && !detail.resume.ok && !detail.resume.skipped) await note(job, "failed", detail.resume.error);
       else if (detail.resume?.skipped) await note(job, "failed", detail.resume.error);
       else if (detail.save && !detail.save.ok && !detail.save.duplicate) await note(job, "failed", detail.save.error);
@@ -2397,7 +2548,10 @@ async function generateResume(profile, detail, signal) {
       // OpenAI puts the useful part in error.message; the status alone is
       // rarely enough to tell a bad key from a bad model name.
       const detailMsg = data?.error?.message || res.statusText;
-      return { ok: false, error: `HTTP ${res.status} — ${detailMsg}` };
+      // Busy or failing on OpenAI's side: worth another try later. A 4xx
+      // otherwise — a bad key, an unknown model — stays as it is.
+      const transient = res.status === 429 || res.status >= 500;
+      return { ok: false, error: `HTTP ${res.status} — ${detailMsg}`, transient };
     }
 
     const text = data?.choices?.[0]?.message?.content?.trim();
@@ -2407,7 +2561,10 @@ async function generateResume(profile, detail, signal) {
     // console gets too noisy.
     console.log("[jobright] ← OpenAI answer:\n" + (text || "(empty)"));
 
-    if (!text) return { ok: false, error: "the model returned an empty answer" };
+    // What the answer cost, counted whatever became of it.
+    const usage = data?.usage ?? null;
+
+    if (!text) return { ok: false, error: "the model returned an empty answer", usage };
 
     let parsed;
     try {
@@ -2415,7 +2572,7 @@ async function generateResume(profile, detail, signal) {
     } catch (err) {
       // Keep the raw answer on the result so a malformed reply can be read in
       // the panel instead of only being described.
-      return { ok: false, error: err.message, raw: text };
+      return { ok: false, error: err.message, raw: text, usage };
     }
 
     // A pinned summary replaces the model's before anything is built, so the
@@ -2433,18 +2590,20 @@ async function generateResume(profile, detail, signal) {
       data: parsed,
       raw: text,
       warnings,
-      model: data?.model || profile.model
+      model: data?.model || profile.model,
+      usage
     };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
+    const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
     return {
       ok: false,
-      error:
-        err?.name === "TimeoutError" || err?.name === "AbortError"
-          ? `no answer in ${GENERATE_TIMEOUT_MS / 1000}s`
-          : isNetworkError(err)
-            ? `could not reach OpenAI (${err.message}) — check the internet connection, VPN, proxy or firewall`
-            : `${err?.message || err}`
+      error: timedOut
+        ? `no answer in ${GENERATE_TIMEOUT_MS / 1000}s`
+        : isNetworkError(err)
+          ? `could not reach OpenAI (${err.message}) — check the internet connection, VPN, proxy or firewall`
+          : `${err?.message || err}`,
+      transient: timedOut || isNetworkError(err)
     };
   }
 }
@@ -2561,7 +2720,10 @@ async function saveJob(job, detail, signal, profile) {
       : { ok: false, status: res.status, error: `HTTP ${res.status} ${res.statusText}` };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
-    return { ok: false, error: describeFetchError(err, SAVE_ENDPOINT) };
+    // No response: tried again in a plan run. If the first POST did land, the
+    // collector's unique check answers the retry with 409, which is recorded
+    // as a duplicate rather than saved twice.
+    return { ok: false, error: describeFetchError(err, SAVE_ENDPOINT), transient: true };
   }
 }
 
@@ -2624,7 +2786,13 @@ async function generateManual(input) {
       descriptionHtml: manualDescriptionHtml(description)
     };
 
+    const cap = await capFor(profile);
+    if (cap.reached) {
+      return { ok: true, resume: cappedResume(cap, "raise the cap under Settings → Automation, or write it tomorrow"), save: null };
+    }
     const resume = await generateResume(profile, detail, undefined);
+    await countTokens(resume.usage);
+    if (resume.ok) await countResume(profile);
     // Same rule as the queue: nothing is sent unless the resume built, so a
     // failed generation leaves the collector untouched rather than storing a
     // job with no documents against it.
@@ -2741,9 +2909,7 @@ const PAIR_IDLE_MS = 10 * 60 * 1000;
 // A history entry is kept per run, the last this many.
 const MAX_HISTORY = 60;
 
-// Until the safety work of phase 2 is in (task 4.4), plans run only when Run
-// now is pressed: no slot alarm is set and nothing starts on its own.
-const SCHEDULE_ON = false;
+// One alarm, for the earliest next slot of any enabled plan.
 const PLAN_ALARM = "plan-slot";
 
 const AUTOMATION_DEFAULTS = {
@@ -2752,6 +2918,8 @@ const AUTOMATION_DEFAULTS = {
   // A slot missed because Chrome was closed or asleep still runs this long
   // after its time.
   graceMinutes: Auto.DEFAULT_GRACE_MINUTES,
+  // Resumes written per applicant per local day, at most.
+  resumeCap: DEFAULT_RESUME_CAP,
   // Routing by region: { EU: { rules: [{ words, profile }], fallback } }.
   routing: {}
 };
@@ -2766,6 +2934,8 @@ async function setAutomation(patch) {
   next.paused = !!next.paused;
   const grace = Math.trunc(Number(next.graceMinutes));
   next.graceMinutes = Number.isFinite(grace) && grace >= 0 && grace <= 24 * 60 ? grace : Auto.DEFAULT_GRACE_MINUTES;
+  const cap = Math.trunc(Number(next.resumeCap));
+  next.resumeCap = Number.isFinite(cap) && cap >= 1 && cap <= 10000 ? cap : DEFAULT_RESUME_CAP;
   await chrome.storage.local.set({ automation: next });
   await armSchedule();
   return next;
@@ -2834,7 +3004,7 @@ async function saveRouting(region, input) {
 }
 
 const pickAutomation = (patch) =>
-  Object.fromEntries(["paused", "graceMinutes"].filter((k) => patch?.[k] !== undefined).map((k) => [k, patch[k]]));
+  Object.fromEntries(["paused", "graceMinutes", "resumeCap"].filter((k) => patch?.[k] !== undefined).map((k) => [k, patch[k]]));
 
 // Everything the Automation tab shows, in one answer.
 async function automationState() {
@@ -2847,7 +3017,8 @@ async function automationState() {
     plans: await getPlans(),
     paused: automation.paused,
     graceMinutes: automation.graceMinutes,
-    scheduleOn: SCHEDULE_ON,
+    resumeCap: automation.resumeCap,
+    today: await usageToday(),
     nextStart: await nextScheduledStart(),
     running: planOn(run)
       ? { planId: run.planId, planName: run.planName, index: run.index, pairs: run.pairs.length, startedAt: run.startedAt }
@@ -3087,6 +3258,7 @@ async function pumpOnce() {
   const step = run.plan.steps[pair.step];
   run.index = next;
   run.harvested = false;
+  run.blocked = null;
   run.lastFeedAt = Date.now();
   run.feedTabId = null;
   // The filter counts against this step's cap, across its titles.
@@ -3122,25 +3294,53 @@ async function finishPlan(run, outcome, reason = null) {
   if (queuesIdle()) await markRunDone();
 }
 
-// A board's FEED_STATUS: the harvest of the running pair has ended, or at
-// least the board is still speaking.
+// What a board's status says stands between it and its results: a bot check
+// or a sign-in wall (pagecheck.js), or Jobright's feed signed out with nothing
+// read.
+function blockedOf(status) {
+  if (status?.blocked?.kind) return status.blocked;
+  if (status?.harvestComplete && status.signedOut && !status.total) {
+    return { kind: "signin", why: "the board is signed out" };
+  }
+  return null;
+}
+
+const blockedText = (b) => `${b.kind === "signin" ? "sign-in required" : "bot check"} — ${b.why}`;
+
+// A board's FEED_STATUS: the harvest of the running pair has ended, the page
+// is blocked, or at least the board is still speaking.
+//
+// A blocked board ends its pair as "blocked" and the plan goes on: the stream
+// is stopped, nothing on the page is touched, and the tab stays open for the
+// person to pass the check. Jobs it found before the wall are still worked.
 async function onFeedStatus(status, sender) {
   const tabId = sender?.tab?.id;
   if (typeof tabId !== "number") return;
+  const blocked = blockedOf(status);
   const run = await getPlanRun();
   if (planOn(run)) {
     if (tabId !== (feedTabId ?? run.feedTabId)) return;
     run.lastFeedAt = Date.now();
+    if (blocked && !run.blocked) {
+      run.blocked = blocked;
+      run.harvested = true;
+      await notePair(run.index, { blocked: blockedText(blocked) });
+      chrome.tabs.sendMessage(tabId, { type: "STOP_STREAM" }).catch(() => {});
+    }
     if (status?.harvestComplete) run.harvested = true;
     await setPlanRun(run);
     if (run.harvested) pumpPlan();
     return;
   }
   const record = await getRecord();
-  if (record?.kind === "attended" && tabId === feedTabId && status?.harvestComplete) {
-    record.harvested = true;
+  if (record?.kind === "attended" && tabId === feedTabId) {
+    if (blocked && !record.pairs[0].blocked) {
+      record.pairs[0].blocked = blockedText(blocked);
+      record.harvested = true;
+    }
+    if (status?.harvestComplete) record.harvested = true;
     await saveRecord();
-    pumpPlan();
+    if (record.harvested) pumpPlan();
   }
 }
 
@@ -3212,7 +3412,7 @@ async function flushRecord() {
   await chrome.storage.session.set({ runRecord: recordCache ?? null });
 }
 
-const PAIR_COUNTS = ["cards", "accepted", "duplicates", "notRemote", "generated", "saved", "held", "failed"];
+const PAIR_COUNTS = ["cards", "accepted", "duplicates", "notRemote", "generated", "saved", "held", "failed", "retries", "capped"];
 const MAX_REASONS = 50;
 
 async function openRecord({ kind, planId = null, planName = null, slot = null, manual = false, pairs }) {
@@ -3229,10 +3429,13 @@ async function openRecord({ kind, planId = null, planName = null, slot = null, m
     reason: null,
     lastActivityAt: Date.now(),
     harvested: false,
-    tokens: { prompt: 0, completion: 0, total: 0 },
+    tokens: emptyTokens(),
+    // Applicants whose daily resume cap was reached during the run.
+    capReached: [],
     pairs: pairs.map((p) => ({
       ...p,
       ...Object.fromEntries(PAIR_COUNTS.map((k) => [k, 0])),
+      tokens: emptyTokens(),
       startedAt: null,
       endedAt: null,
       skipped: null,
@@ -3259,6 +3462,28 @@ async function note(job, field, reason = null) {
   }
   record.lastActivityAt = Date.now();
   await saveRecord();
+}
+
+// One answer's tokens, against the run and the job's pair.
+async function noteTokens(job, t) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  addTokens(record.tokens, t);
+  const pair = record.pairs[job.pair];
+  if (pair) addTokens((pair.tokens ??= emptyTokens()), t);
+  await saveRecord();
+}
+
+// A job not written because its applicant's cap was reached. The run says so
+// once per applicant; the pair counts every job it held back.
+async function noteCapped(job, resume) {
+  const record = await getRecord();
+  if (!record || job?.runId !== record.id) return;
+  record.capReached ??= [];
+  if (!record.capReached.some((c) => c.applicant === resume.applicant)) {
+    record.capReached.push({ applicant: resume.applicant, cap: resume.cap, at: Date.now(), pair: job.pair ?? 0 });
+  }
+  await note(job, "capped");
 }
 
 // A card the running pair's board found.
@@ -3356,10 +3581,13 @@ async function nextScheduledStart(now = Date.now()) {
   return Auto.nextStart(await getPlans(), now);
 }
 
+// Armed while paused too: a slot that comes during a pause is then recorded
+// as skipped at its time, rather than taken for missed — or run late — once
+// the pause is lifted.
 async function armSchedule() {
   await chrome.alarms.clear(PLAN_ALARM);
-  const next = await nextScheduledStart();
-  if (next && SCHEDULE_ON) await chrome.alarms.create(PLAN_ALARM, { when: next.at });
+  const next = Auto.nextStart(await getPlans(), Date.now());
+  if (next) await chrome.alarms.create(PLAN_ALARM, { when: next.at });
   return next;
 }
 
@@ -3420,7 +3648,10 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === PLAN_ALARM) checkSchedule();
 });
 
-if (SCHEDULE_ON) checkSchedule();
+// Every worker start checks too: a slot that passed while Chrome was closed
+// or the worker was down is run or recorded missed, and the alarm — which a
+// browser restart may not keep — is set again.
+checkSchedule();
 
 // ---------------------------------------------------------------------------
 // Starting a board

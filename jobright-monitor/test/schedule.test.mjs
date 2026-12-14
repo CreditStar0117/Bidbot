@@ -137,14 +137,68 @@ await test("2.1 the same slot is never dealt with twice", async () => {
 
 await test("2.1 a worker started after Chrome was closed finds the slots it missed", async () => {
   // Closed from Wednesday 09:01 to Friday 09:30: Thursday's slot is missed,
-  // Friday's is half an hour late and runs. Under the phase-1 guard a worker
-  // start does not check the schedule, so the alarm stands in for it.
+  // Friday's is half an hour late and runs. No alarm is fired: the worker's
+  // own start checks the schedule (4.4).
   setClock(at(2026, 12, 18, 9, 30));
   worker = await loadWorker(state);
-  await worker.fireAlarm("plan-slot");
   await until(async () => (await history())[0].outcome === "done" && (await history())[0].slot === at(2026, 12, 18, 9), "Friday's run");
   const h = await history();
   assert.ok(h.some((e) => e.outcome === "missed" && e.slot === at(2026, 12, 17, 9)), "Thursday recorded missed");
+});
+
+// ---- 4.4 the schedule switched on ----------------------------------------------
+
+const alarm = () => state.alarms.get("plan-slot");
+
+await test("4.4 saving an enabled plan sets the alarm for the next slot", async () => {
+  setClock(at(2026, 12, 21, 7)); // Monday 07:00; Daily's next is 09:00
+  state.alarms.delete("plan-slot");
+  const r = await worker.call({
+    type: "SAVE_PLAN",
+    plan: { name: "Early", enabled: true, steps: [{ source: "devjob", titles: ["early"], profile: "EU full stack" }], schedule: { days: [1], times: ["07:30"] } }
+  });
+  assert.equal(r.ok, true, r.error);
+  assert.ok(alarm(), "an alarm is set");
+  assert.equal(alarm().when, at(2026, 12, 21, 7, 30), "the earliest slot of any enabled plan");
+});
+
+await test("4.4 a slot during a pause is skipped at its time, and not run once the pause is lifted", async () => {
+  await worker.call({ type: "SET_AUTOMATION", patch: { paused: true } });
+  assert.equal((await worker.call({ type: "GET_AUTOMATION" })).nextStart, null, "no next start is shown");
+  assert.equal(alarm()?.when, at(2026, 12, 21, 7, 30), "the alarm stays, to record the slot");
+  setClock(at(2026, 12, 21, 7, 31));
+  await worker.fireAlarm("plan-slot");
+  await until(async () => (await history())[0].slot === at(2026, 12, 21, 7, 30), "the skipped entry");
+  const [entry] = await history();
+  assert.equal(entry.outcome, "skipped");
+  assert.equal(entry.reason, "automation is paused");
+  assert.equal(alarm()?.when, at(2026, 12, 21, 9), "armed for Daily's 09:00");
+
+  await worker.call({ type: "SET_AUTOMATION", patch: { paused: false } });
+  setClock(at(2026, 12, 21, 7, 40));
+  const before = (await history()).length;
+  worker = await loadWorker(state); // a worker start checks the schedule
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await history()).length, before, "the 07:30 slot is not run late");
+});
+
+await test("4.4 with every plan disabled no alarm is left", async () => {
+  const { plans } = await worker.call({ type: "LIST_PLANS" });
+  for (const p of plans) {
+    const r = await worker.call({ type: "SAVE_PLAN", plan: { ...p, enabled: false } });
+    assert.equal(r.ok, true, r.error);
+  }
+  assert.equal(alarm(), undefined);
+});
+
+await test("4.4 a fresh worker arms the alarm on its own start", async () => {
+  const { plans } = await worker.call({ type: "LIST_PLANS" });
+  const early = plans.find((p) => p.name === "Early");
+  await worker.call({ type: "SAVE_PLAN", plan: { ...early, enabled: true } });
+  state.alarms.clear(); // as if Chrome had been restarted without its alarms
+  worker = await loadWorker(state);
+  await until(() => alarm(), "the alarm");
+  assert.equal(alarm().when, at(2026, 12, 28, 7, 30), "next Monday's: today's 07:30 has passed");
 });
 
 done();

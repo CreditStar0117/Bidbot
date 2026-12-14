@@ -26,10 +26,10 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 
 ## 4. Safety and accounting (phase 2)
 
-- [ ] 4.1 `blocked` in `PING`/`FEED_STATUS` from every content script (challenge, sign-in), and the worker ending a step as blocked and moving on. Verify with fixture pages: a Cloudflare interstitial and a Glassdoor sign-in wall read as blocked; the plan continues; nothing on the page is clicked.
-- [ ] 4.2 Retries with backoff (30 s, 2 min, 5 min) for network errors, OpenAI 429/5xx and tabs that do not load. Verify in the harness with a fake clock: 429, 429, 200 saves once with two retries counted; four failures leave the job unsaved.
-- [ ] 4.3 Daily resume cap per applicant (default 150), reset at local midnight; record OpenAI `usage` per run and day. Verify: the 151st generation of a day is refused and later steps only collect; tokens add up in the history.
-- [ ] 4.4 Switch the schedule on. Until 4.1–4.3 are in, a plan can be saved and run by hand from the Automation tab, but no slot alarm is ever set; this task removes that guard. Verify in the harness: before, saving an enabled plan sets no alarm; after, it sets the next slot's alarm.
+- [x] 4.1 `blocked` in `PING`/`FEED_STATUS` from every content script (challenge, sign-in), and the worker ending a step as blocked and moving on. Verify with fixture pages: a Cloudflare interstitial and a Glassdoor sign-in wall read as blocked; the plan continues; nothing on the page is clicked.
+- [x] 4.2 Retries with backoff (30 s, 2 min, 5 min) for network errors, OpenAI 429/5xx and tabs that do not load. Verify in the harness with a fake clock: 429, 429, 200 saves once with two retries counted; four failures leave the job unsaved.
+- [x] 4.3 Daily resume cap per applicant (default 150), reset at local midnight; record OpenAI `usage` per run and day. Verify: the 151st generation of a day is refused and later steps only collect; tokens add up in the history.
+- [x] 4.4 Switch the schedule on. Until 4.1–4.3 are in, a plan can be saved and run by hand from the Automation tab, but no slot alarm is ever set; this task removes that guard. Verify in the harness: before, saving an enabled plan sets no alarm; after, it sets the next slot's alarm.
 
 ## 5. Quality gate (phase 2)
 

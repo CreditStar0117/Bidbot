@@ -420,7 +420,8 @@ queues are empty. A posting found under two titles of a step is read once.
 - **Stop** on the Generate tab ends the whole plan: the running pair stops as
   a run you started would, and the steps after it do not run.
 - **Pause scheduled starts** stops every scheduled start until it is switched
-  off again. **Run now** still works.
+  off again; each slot that comes meanwhile is recorded as skipped, and is not
+  run late when the pause is lifted. **Run now** still works.
 - **The worker can be suspended mid-plan.** The plan is written down beside
   the run it is doing; the watchdog alarm picks it up within a minute,
   finishes the pair that was running and goes on with the next. No pair runs
@@ -463,6 +464,31 @@ window** (default 120 minutes); later than that it is recorded as missed. A
 computer that slept through two slots runs once when it wakes, not twice.
 
 The Automation tab and the Generate tab both show the **next start**.
+
+### Safety in an unattended run
+
+- **A board that asks for a check is left alone.** Every board's script looks
+  at its page before reading it: a challenge (Cloudflare, Turnstile,
+  PerimeterX, DataDome, hCaptcha, reCAPTCHA, Akamai) or a sign-in wall where
+  the results should be. A blocked board reads nothing and clicks nothing; its
+  step ends as **blocked**, its tab is left open for you to pass the check,
+  and the plan goes on with the next step. A sign-up prompt with a close
+  button is not a wall. Nothing is ever solved or bypassed.
+- **Failures of the moment are tried again.** In a plan run, no response at
+  all (OpenAI or the collector), OpenAI answering 429 or 5xx, and a posting
+  tab that does not load are tried again after 30 s, 2 min and 5 min. After
+  the last try the job is left unsaved, so a later run picks it up. Each
+  retry is counted in the history. A 4xx such as a bad key is not retried,
+  and a run you started with **Start** shows its failures at once, as before.
+- **A daily resume cap per applicant** (default 150, under Settings →
+  Automation). Every resume counts — from a plan, **Start** or **Manual** —
+  and once an applicant's cap is reached no more are written for them until
+  local midnight. Jobs are still collected and filtered; nothing is saved for
+  them, so a later run writes them. The history says when and for whom the
+  cap was reached, and counts the jobs it held back.
+- **Tokens are counted.** OpenAI's `usage` from every answer is added to the
+  run's history entry, to its (step, title) pair and to the day. The
+  Automation tab shows today's resumes per applicant and the day's tokens.
 
 ## What a caught item shows
 

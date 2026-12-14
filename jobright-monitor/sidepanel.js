@@ -1182,6 +1182,8 @@ deleteSavedProfileEl.addEventListener("click", async () => {
 const automationStatusEl = $("automationStatus");
 const automationPausedEl = $("automationPaused");
 const graceMinutesEl = $("graceMinutes");
+const resumeCapEl = $("resumeCap");
+const usageTodayEl = $("usageToday");
 const planListEl = $("planList");
 const planListEmptyEl = $("planListEmpty");
 const planStatusEl = $("planStatus");
@@ -1249,16 +1251,28 @@ function renderNextRun(state) {
   if (state?.running) text = `Plan running: ${state.running.planName}`;
   else if (state?.nextStart && !state.paused) {
     text = `Next scheduled run: ${formatWhen(state.nextStart.at)} · ${state.nextStart.planName}`;
-    if (!state.scheduleOn) text += " (scheduled starts switch on in a later update)";
   }
   nextRunEl.hidden = !text;
   nextRunEl.textContent = text;
+}
+
+// Today's resumes per applicant against the cap, and the tokens they cost.
+function renderUsageToday(state) {
+  const today = state.today || { resumes: {}, tokens: { total: 0 } };
+  const counts = Object.entries(today.resumes)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([who, n]) => `${who} ${n}${n >= state.resumeCap ? " (cap reached)" : ""}`);
+  usageTodayEl.textContent = counts.length
+    ? `Today: ${counts.join(" · ")} of ${state.resumeCap} · ${today.tokens.total.toLocaleString()} tokens`
+    : "Today: no resumes written yet.";
 }
 
 function renderAutomation(state) {
   automation = state;
   automationPausedEl.checked = !!state.paused;
   if (document.activeElement !== graceMinutesEl) graceMinutesEl.value = state.graceMinutes;
+  if (document.activeElement !== resumeCapEl) resumeCapEl.value = state.resumeCap;
+  renderUsageToday(state);
 
   automationStatusEl.className = "automation-status";
   if (state.running) {
@@ -1269,7 +1283,6 @@ function renderAutomation(state) {
     automationStatusEl.textContent = "Paused — no plan starts on its own.";
   } else if (state.nextStart) {
     automationStatusEl.textContent = `Next start: ${formatWhen(state.nextStart.at)} · ${state.nextStart.planName}`;
-    if (!state.scheduleOn) automationStatusEl.textContent += " (not yet automatic — use Run now)";
   } else {
     automationStatusEl.textContent = "No plan is scheduled.";
   }
@@ -1541,6 +1554,11 @@ automationPausedEl.addEventListener("change", async () => {
 
 graceMinutesEl.addEventListener("change", async () => {
   const reply = await send({ type: "SET_AUTOMATION", patch: { graceMinutes: Number(graceMinutesEl.value) } });
+  if (reply.ok) renderAutomation(reply);
+});
+
+resumeCapEl.addEventListener("change", async () => {
+  const reply = await send({ type: "SET_AUTOMATION", patch: { resumeCap: Number(resumeCapEl.value) } });
   if (reply.ok) renderAutomation(reply);
 });
 
