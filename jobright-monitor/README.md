@@ -1414,7 +1414,30 @@ The EU templates ship the rules their prompts ask for: the five fixed roles,
 "Architected" or "Collaborated" in any tense, and the headline — "Senior
 Software Engineer" or "Senior Data Engineer".
 
-What happens to an answer that breaks a rule depends on who is watching:
+**Short bullets are lengthened first.** A model cannot count words as it
+writes: asked for 25, it writes about 25, and its bullets get shorter role by
+role. So when **Words per bullet, at least** is set, the bullets under it go
+back to the same model in one small request of their own: each role that has
+one, once, with all its bullets and the short ones marked, and nothing else
+from the profile or the job. It asks for five to ten words over the floor
+(30–35 for 25). Each rewrite is
+used only if it reaches the floor, is not a run-on (at most twice the floor),
+keeps every figure and every `<strong>` keyword of the original, adds no other
+markup, no word from **Words never used** and no placeholder. What is still
+short gets one more request. Then the resume is built and checked again.
+
+- Any rewrite that fails its check leaves its bullet as it was. If the
+  request fails, or its answer cannot be read, every short bullet stays as it
+  was, and the row says why ("short bullets not lengthened: …").
+- The job's row says how many bullets were lengthened, and names any kept as
+  written with the reason.
+- **Answer** in the row still shows the model's first answer. The saved resume
+  has the rewrites.
+- The request's tokens count with the answer's.
+
+This happens in every run, Start, Manual and plans, before the steps below.
+
+What happens to an answer that still breaks a rule depends on who is watching:
 
 - **A plan run** writes it once more, the broken rules listed after the job
   description and master resume. If the second answer passes it is saved as

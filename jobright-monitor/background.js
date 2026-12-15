@@ -2690,28 +2690,52 @@ async function generateResume(profile, detail, signal, { corrections = null } = 
     // page, the panel and the PDF all show the same text.
     const fixedSummary = String(profile.fixedSummary || "").trim();
     if (fixedSummary) parsed.SUMMARY = fixedSummary;
+    const rules = Quality.parseRules(profile).rules;
 
-    const { html, warnings } = buildResumeHtml(template, parsed);
-    if (!parsed.coverletter) warnings.push("no coverletter in the answer");
+    // Built, then held to the quality gate: the profile's rules,
+    // placeholders, the fixed summary. What is done about a failure is the
+    // caller's to decide.
+    const assemble = (answer) => {
+      const { html, warnings } = buildResumeHtml(template, answer);
+      if (!answer.coverletter) warnings.push("no coverletter in the answer");
+      const gate = Quality.checkAnswer(answer, rules, {
+        fixedSummary,
+        summaryPlaced: !fixedSummary || html.includes(richText(fixedSummary)),
+        coverletter: answer.coverletter
+      });
+      return { html, warnings, gate };
+    };
 
-    // The quality gate: the profile's rules, placeholders, the fixed summary.
-    // What is done about a failure is the caller's to decide.
-    const gate = Quality.checkAnswer(parsed, Quality.parseRules(profile).rules, {
-      fixedSummary,
-      summaryPlaced: !fixedSummary || html.includes(richText(fixedSummary)),
-      coverletter: parsed.coverletter
-    });
+    let built = assemble(parsed);
+
+    // Bullets under the fewest words go back on their own to be lengthened,
+    // and the resume is built and checked again with the rewrites that pass.
+    // `raw` stays the model's answer as it came.
+    let total = usage;
+    let lengthening = null;
+    if (Quality.shortBullets(parsed, rules).length) {
+      const fix = await lengthenShortBullets(profile, parsed, rules, signal);
+      total = sumUsage(total, fix.usage);
+      if (fix.stopped) return { ok: false, stopped: true, error: STOPPED, usage: total };
+      if (fix.lengthened.length) {
+        parsed = fix.parsed;
+        built = assemble(parsed);
+      }
+      if (fix.error) built.warnings.push(`short bullets not lengthened: ${fix.error}`);
+      lengthening = { lengthened: fix.lengthened, kept: fix.kept };
+    }
 
     return {
       ok: true,
-      html,
+      html: built.html,
       coverletter: parsed.coverletter,
       data: parsed,
       raw: text,
-      warnings,
+      warnings: built.warnings,
       model: data?.model || profile.model,
-      usage,
-      gate
+      usage: total,
+      gate: built.gate,
+      ...(lengthening ? { lengthened: lengthening.lengthened, notLengthened: lengthening.kept } : {})
     };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
@@ -2726,6 +2750,81 @@ async function generateResume(profile, detail, signal, { corrections = null } = 
       transient: timedOut || isNetworkError(err)
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Lengthening short bullets (see quality.js)
+//
+// One small request with only the short bullets, each beside its role; what
+// is still short after it — a rewrite that fell short or failed its check —
+// gets one more. Any failure keeps the bullets as they were: the gate then
+// lists them, as it did before. Stop ends it like the answer it belongs to.
+// ---------------------------------------------------------------------------
+
+const LENGTHEN_TIMEOUT_MS = 90000;
+const LENGTHEN_ROUNDS = 2;
+
+// Two answers' usage as one, for the day's and the run's token counts.
+function sumUsage(a, b) {
+  if (!b) return a;
+  if (!a) return b;
+  const t = (u, k) => Number(u?.[k]) || 0;
+  return {
+    prompt_tokens: t(a, "prompt_tokens") + t(b, "prompt_tokens"),
+    completion_tokens: t(a, "completion_tokens") + t(b, "completion_tokens"),
+    total_tokens: t(a, "total_tokens") + t(b, "total_tokens")
+  };
+}
+
+async function lengthenShortBullets(profile, parsed, rules, signal) {
+  let current = parsed;
+  let usage = null;
+  const lengthened = [];
+  let kept = [];
+  for (let round = 1; round <= LENGTHEN_ROUNDS; round++) {
+    const items = Quality.shortBullets(current, rules);
+    if (!items.length) break;
+    const messages = Quality.lengthenMessages(items, rules);
+    console.log(`[jobright] → OpenAI lengthen · ${profile.model} · ${items.length} short bullet(s)`, { model: profile.model, messages });
+
+    const timeout = AbortSignal.timeout(LENGTHEN_TIMEOUT_MS);
+    const abort = signal ? AbortSignal.any([timeout, signal]) : timeout;
+    let text;
+    try {
+      const res = await fetch(OPENAI_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${profile.apiKey}` },
+        body: JSON.stringify({ model: profile.model, messages }),
+        signal: abort
+      });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+      usage = sumUsage(usage, data?.usage ?? null);
+      if (!res.ok) return { parsed: current, lengthened, kept, usage, error: `HTTP ${res.status} — ${data?.error?.message || res.statusText}` };
+      text = String(data?.choices?.[0]?.message?.content || "").trim();
+    } catch (err) {
+      if (signal?.aborted) return { stopped: true, usage };
+      const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
+      return { parsed: current, lengthened, kept, usage, error: timedOut ? `no answer in ${LENGTHEN_TIMEOUT_MS / 1000}s` : err?.message || String(err) };
+    }
+    console.log("[jobright] ← OpenAI lengthen answer:\n" + (text || "(empty)"));
+    if (!text) return { parsed: current, lengthened, kept, usage, error: "the answer came back empty" };
+
+    let applied;
+    try {
+      applied = Quality.applyLengthened(current, items, text, rules);
+    } catch (err) {
+      return { parsed: current, lengthened, kept, usage, error: err.message };
+    }
+    current = applied.parsed;
+    lengthened.push(...applied.lengthened);
+    kept = applied.kept;
+  }
+  return { parsed: current, lengthened, kept, usage };
 }
 
 // fetch() rejects with a bare TypeError when no response arrives at all —

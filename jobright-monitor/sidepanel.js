@@ -802,10 +802,20 @@ function readForm() {
   return { ...carried, ...out };
 }
 
-// What the quality gate said about a resume: held with its reasons, written
-// twice to fix them, or — in a run you started — the rules it broke.
+// What the quality gate said about a resume: the short bullets lengthened
+// before it was checked again, then held with its reasons, written twice to
+// fix them, or — in a run you started — the rules it broke.
 function appendQualityNotes(parent, resume) {
   if (!resume?.ok) return;
+  const done = resume.lengthened?.length || 0;
+  const left = resume.notLengthened || [];
+  const why = left.map((k) => `${k.name} (${k.why})`).join("; ");
+  if (done) {
+    const s = done === 1 ? "" : "s";
+    parent.appendChild(tag("job-note", `Lengthened ${done} short bullet${s}${left.length ? ` · ${left.length} kept as written: ${why}` : ""}`));
+  } else if (left.length) {
+    parent.appendChild(tag("job-note warn", `Not lengthened: ${why}`));
+  }
   if (resume.hold?.length) {
     parent.appendChild(tag("job-note warn", `Held for review: ${resume.hold.join("; ")}`));
   } else if (resume.regenerated?.length) {
