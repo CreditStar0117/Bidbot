@@ -61,7 +61,7 @@ Experience writing rules:
 - For Bigstep and Info World, do not mirror the job's features: match its problem space while keeping the company's own domain, with analogous features from that work.
 - Within each role, order the bullets by the software development life cycle: planning, design, implementation, testing, deployment, maintenance.
 - About 60% of each role's bullets are achievements with a figure (a percentage or a number) and 40% are responsibilities: 4 and 3 for eSolutions.tech, 3 and 2 for Deloitte, ALTEN Romania and Bigstep, 1 and 1 for Info World. Figures are realistic and modest for the role's scope and dates, differ from bullet to bullet, and would hold up in an interview. Never write placeholders such as [X%].
-- Every bullet is at least 25 words, technically detailed, and goes problem, then solution, then impact.
+- Every bullet is 30 to 35 words, and never fewer than 25: technically detailed, going problem, then solution, then impact. Give a bullet under 30 words more detail of its problem, solution or impact.
 - Start each bullet with a strong action verb, varied across the resume, such as engineered, built, designed, implemented, delivered, optimized, automated, migrated, integrated or streamlined. Never use the verbs "Led", "Architected" or "Collaborated", in any tense (leading, architecting, collaborating), anywhere in the resume; nouns such as "architecture" are fine.
 - Wrap each technology keyword in a bullet in <strong>…</strong>, such as <strong>React</strong> or <strong>Spring Boot</strong>, 2 to 5 per bullet. Use no other markup.
 - Embed the job's core skills naturally; no keyword lists inside bullets.
@@ -144,7 +144,7 @@ FINAL CHECK (silently, before answering)
 - If you are about to return const skip: the language requirement it quotes is written in the job description and is a requirement, not a plus. If not, write the resume and cover letter instead.
 - The headline is exactly "Senior Software Engineer" and the summary is the fixed paragraph, unchanged.
 - All five roles, in order, with exactly 7, 5, 5, 5 and 2 bullets, and titles, locations and dates unchanged.
-- Every bullet is 25 words or more, follows problem, solution, impact, and is in SDLC order within its role; about 60% carry a figure.
+- Every bullet is 30 to 35 words, none under 25 (count them), follows problem, solution, impact, and is in SDLC order within its role; about 60% carry a figure.
 - No "Led", "Architected" or "Collaborated" in any tense; technology keywords in <strong> tags; no client named.
 - No role uses two tools or platforms of the same function, and no role uses two cloud providers.
 - Every required skill of the job appears in at least one bullet and in SKILLS.
