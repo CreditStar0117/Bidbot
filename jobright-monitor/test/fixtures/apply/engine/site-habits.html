@@ -6,6 +6,9 @@
      - a file box replaced by the upload: a progress bar, then the file's name
        (Greenhouse);
      - a "Country" dial-code combobox beside the phone (Greenhouse);
+     - a phone box that keeps the calling code in its own text ("+39 …"),
+       its country picker naming the country only, and a number typed
+       without the code read as a code (Recruitee);
      - YES/NO radios drawn over hidden native ones: the choice is kept on the
        ARIA radio around each, and the native ones are unticked again as the
        page redraws (Workable);
@@ -46,6 +49,18 @@
         <input id="phone" type="tel">
       </div>
     </fieldset>
+
+    <div class="field">
+      <label for="mobile">Mobile number</label>
+      <div class="PhoneInput">
+        <button type="button" id="mobile-country" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="mobile-codes" aria-label="Select country calling code: Italy">IT</button>
+        <ul id="mobile-codes" role="listbox" hidden>
+          <li role="option" data-dial="39" data-name="Italy">Italy +39</li>
+          <li role="option" data-dial="40" data-name="Romania">Romania +40</li>
+        </ul>
+        <input id="mobile" type="tel" value="+39">
+      </div>
+    </div>
 
     <fieldset role="radiogroup" aria-labelledby="eligible-label">
       <span id="eligible-label">Are you eligible to work in the EU?</span>
@@ -123,6 +138,30 @@
     for (const li of codes.querySelectorAll("li")) {
       li.addEventListener("click", () => { country.value = li.dataset.dial; __chosen.country = li.textContent; codes.hidden = true; });
     }
+
+    // The phone box that keeps its calling code in its text: the picker
+    // names the country only; the text always starts with "+", and a known
+    // code typed there picks its country.
+    const mobile = document.getElementById("mobile");
+    const picker = document.getElementById("mobile-country");
+    const dials = document.getElementById("mobile-codes");
+    const name = (n) => picker.setAttribute("aria-label", `Select country calling code: ${n}`);
+    const open = () => { dials.hidden = false; picker.setAttribute("aria-expanded", "true"); };
+    picker.addEventListener("mousedown", open);
+    picker.addEventListener("click", open);
+    for (const li of dials.querySelectorAll("li")) {
+      li.addEventListener("click", () => {
+        name(li.dataset.name);
+        mobile.value = `+${li.dataset.dial}`;
+        dials.hidden = true;
+        picker.setAttribute("aria-expanded", "false");
+      });
+    }
+    mobile.addEventListener("input", () => {
+      if (!mobile.value.startsWith("+")) mobile.value = `+${mobile.value}`;
+      const hit = [...dials.querySelectorAll("li")].find((li) => mobile.value.replace(/\D/g, "").startsWith(li.dataset.dial));
+      name(hit ? hit.dataset.name : "International");
+    });
   </script>
 </body>
 </html>

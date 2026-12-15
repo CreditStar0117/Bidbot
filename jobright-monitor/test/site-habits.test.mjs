@@ -5,7 +5,8 @@
 // picked; wait for an upload that replaces its file box; and treat a
 // "Country" combobox beside the phone as the phone's dial code. And what the
 // live Workable form showed: read a radio drawn over a hidden native one from
-// the ARIA radio around it, and wait for a Submit held disabled.
+// the ARIA radio around it, and wait for a Submit held disabled. And
+// Recruitee's: a phone box that keeps its calling code in its own text.
 import assert from "node:assert/strict";
 import { startBrowser } from "./browser.mjs";
 import { test, done } from "./harness.mjs";
@@ -59,6 +60,17 @@ try {
     assert.equal(r.results[0].kept, true, JSON.stringify(r.results[0]));
     assert.equal(await page.run(() => window.__chosen.country), "Canada +1", "the applicant's country among those sharing +1");
     assert.equal(await page.run(() => document.getElementById("phone").value), "416 555 0100");
+  });
+
+  await test("8.2 a phone box that keeps its calling code in its text takes the whole number, and the code is checked there", async () => {
+    const scan = await open();
+    const mobile = field(scan, "Mobile number");
+    assert.deepEqual([mobile?.kind, mobile?.value], ["phone", "+39"]);
+    assert.ok(!scan.fields.some((f) => /calling code/.test(f.question)), "its country picker is not a question");
+    const r = await page.deliver({ type: "APPLY_FILL", fills: [{ id: mobile.id, value: { code: "+40", number: "711 222 333", full: "+40 711 222 333", country: "Romania" } }] });
+    assert.equal(r.results[0].kept, true, JSON.stringify(r.results[0]));
+    assert.equal(await page.run(() => document.getElementById("mobile").value), "+40 711 222 333");
+    assert.equal(await page.run(() => document.getElementById("mobile-country").getAttribute("aria-label")), "Select country calling code: Romania");
   });
 
   await test("8.2 a radio drawn over a hidden native one is read from the ARIA radio around it", async () => {

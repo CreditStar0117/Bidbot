@@ -563,8 +563,9 @@ Job bid tab:
   with an adapter: **Greenhouse** (job-boards.greenhouse.io,
   boards.greenhouse.io, their EU hosts, and their forms embedded in an
   employer's page), **Lever** (jobs.lever.co, jobs.eu.lever.co), **Ashby**
-  (jobs.ashbyhq.com) and **Workable** (apply.workable.com). To watch the first
-  few, set them to Supervised under **Sites**.
+  (jobs.ashbyhq.com), **Workable** (apply.workable.com), **Teamtailor**
+  (<company>.teamtailor.com) and **Recruitee** (<company>.recruitee.com). To
+  watch the first few, set them to Supervised under **Sites**.
 - **Supervised**: fills to the last step, then waits under **Waiting for
   approval**. **Approve** brings the tab forward and BidBot presses submit.
   The default for every other site.
@@ -644,7 +645,7 @@ The engine fills any form on its own; an adapter tells it only what it cannot
 guess for one site, and lets that site start automatic. An adapter ships only
 when the site's saved pages pass.
 
-Four ship:
+Six ship:
 - `apply-greenhouse.js`: a closed posting sends you back to the board with
   `?error=true`; the confirmation page.
 - `apply-lever.js`: Current location must be one of Lever's suggestions; the
@@ -655,13 +656,28 @@ Four ship:
   to a success box in the employer's own words.
 - `apply-workable.js`: a closed posting sends you back to the job list with
   `?not_found=true`; Workable's words after submitting.
+- `apply-teamtailor.js`: the posting's Apply opens the form over the page, so
+  BidBot goes to the form's own page instead; a posting that no longer exists.
+  Teamtailor's words after submitting have not been seen; the engine's general
+  reading of a confirmation applies.
+- `apply-recruitee.js`: the form waits hidden in a tab of the posting, so
+  BidBot goes to its own page (`/o/<job>/c/new`); the success tab, the
+  already-applied tab. A question answered by video is left to you: the rest
+  of the form is filled, the job goes to Needs you naming the question, and
+  once you have recorded it in the tab, **Continue** carries on there.
 
 The rest of those forms the engine handles by itself:
 - React-Select dropdowns, the country code beside the phone, the location box;
 - uploads that replace their file box;
 - radios drawn over hidden ones (Workable);
 - a question in a label that points at nothing (Ashby);
-- a Submit button held disabled for a moment (Workable).
+- a Submit button held disabled for a moment (Workable);
+- a "Required" said to screen readers beside the "*" (Teamtailor);
+- a phone box that keeps its calling code in its own text (Recruitee);
+- a number box, which takes the number alone ("91000 EUR" → 91000).
+
+The locator follows an ATS posting's own Apply too (Lever's `/apply`, Ashby's
+`/application`), so a board's link may take two hops to the form.
 
 SmartRecruiters has no adapter: its form sits behind a DataDome check, which
 BidBot does not answer, so it has not been saved or tried. It stays
@@ -673,7 +689,9 @@ reports every field and the final check. It never submits. Every request but
 a GET is failed, except a GraphQL query, which only reads (Ashby loads its
 form with one). An upload to the site's storage is answered on this machine,
 so the file never leaves it. Ashby saves each answer to its server as it is
-typed; on the live check those saves are failed too.
+typed; on the live check those saves are failed too. Teamtailor asks its own
+server for an upload slot before uploading the resume; that request is failed
+too, so on the live check the upload is not seen to finish.
 
 Pages already saved from real sites, with scripts and personal details
 removed, are in `test/fixtures/apply/`:
@@ -682,6 +700,10 @@ removed, are in `test/fixtures/apply/`:
 - Ashby's and Workable's form and closed pages. Their confirmations show only
   after a real application, so those two pages are built from each site's own
   page code and words;
+- Teamtailor's posting, form, closed and missing pages;
+- Recruitee's posting, two forms (one with a video question) and closed page.
+  Its success and already-applied pages are built from its own form page,
+  which holds both tabs hidden beside the form;
 - an employer's own form under `vistulo/`.
 
 Each file's first comment says where it came from. `test/saved-pages.test.mjs`
@@ -692,12 +714,15 @@ and `test/adapters.test.mjs` run on them.
    no personal data in them.
 2. Write `apply-<site>.js`, which calls `BidbotApplyKit.use({ name, hosts, … })`
    with only what the site needs: `formRoot`, `steps`, `setters`, `kindOf`,
-   `dropZone`, `ignore`, `groupOf`, `confirmation`, `alreadyApplied`,
-   `closed`, `signIn`, `assessment` (see the top of `content-apply-kit.js`).
+   `dropZone`, `ignore`, `include`, `groupOf`, `confirmation`,
+   `alreadyApplied`, `closed`, `signIn`, `assessment` (see the top of
+   `content-apply-kit.js`). Where the posting's own Apply does not lead to the
+   form by a link (a tab, an overlay), set `BidbotApplyLink.board` to name the
+   form's page, as `apply-recruitee.js` does.
 3. Add `{ name, hosts, file: "apply-<site>.js" }` to `ADAPTERS` in
    `applying.js`, so the file is put into frames BidBot injects the kit into.
-4. In `manifest.json`, add the hosts to `host_permissions`, and to the
-   `content_scripts` entry that loads `pagecheck.js` and
+4. In `manifest.json`, add the hosts to `host_permissions`, and give them a
+   `content_scripts` entry that loads `pagecheck.js`, `applylink.js` and
    `content-apply-kit.js`, with the adapter file after them.
 5. Add a test that walks the saved pages: every field filled and kept, the
    right files uploaded, the final check passed, submit pressed and the
@@ -1211,7 +1236,7 @@ to `0` — it is the only place the threshold appears.
 | `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
 | `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
-| `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups) |
+| `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js`, `apply-teamtailor.js`, `apply-recruitee.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups; where Teamtailor's and Recruitee's forms stand; Recruitee's video questions) |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`). `test/live-ats.mjs` checks the adapters on live forms, by hand, without submitting |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |

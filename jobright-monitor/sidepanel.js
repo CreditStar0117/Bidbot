@@ -2162,6 +2162,13 @@ function needItem(job) {
   if (kind === "question") {
     (job.need.questions || []).forEach((q, i) => {
       const id = `answer-${job.id}-${i}`;
+      // A file or a video is put in on the page itself, not typed here.
+      if (q.kind === "file") {
+        li.append(
+          el("div", { className: "apply-question" }, el("span", { className: "field-label", textContent: q.question }), el("span", { className: "in-tab", textContent: " — in the tab" }))
+        );
+        return;
+      }
       const input = q.options?.length
         ? el("select", { id }, el("option", { value: "", textContent: "Choose…" }), ...q.options.map((o) => el("option", { value: o, textContent: o })))
         : el("input", { id, type: "text", autocomplete: "off" });

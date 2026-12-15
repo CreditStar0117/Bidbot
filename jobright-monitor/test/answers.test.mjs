@@ -210,6 +210,27 @@ await test("9.2 dates, files and the cover letter", () => {
   assert.equal(A.fitText("One. Two three four. Five six seven eight nine.", 22), "One. Two three four.");
 });
 
+await test("9.2 a video answer is the person's, recorded in the tab", () => {
+  for (const field of [
+    { question: "Tell us about yourself in a short video", kind: "file", widget: "video", required: true },
+    { question: "Your CV as a video", kind: "file", accept: "video/*,video/mp4;capture=camcorder" },
+    { question: "Upload a file", kind: "file", accept: ".mp4,.mov,.webm" }
+  ]) {
+    const a = ask(field);
+    assert.equal(a.value, null, field.question);
+    assert.match(a.why, /asks for a video: record it in the tab, then press Continue/);
+  }
+  assert.deepEqual(ask({ question: "Resume", kind: "file", accept: ".pdf,.mp4" }).value, { file: "resume", format: "pdf" }, "a list that takes a PDF too is not a video");
+});
+
+await test("9.2 a number box takes the number alone", () => {
+  assert.equal(ask({ question: "What are your salary expectations?", kind: "number" }).value, "85000", "the profile's 85000 EUR");
+  assert.equal(ask({ question: "What are your salary expectations?", kind: "text" }).value, "85000 EUR", "a text box takes it whole");
+  for (const [text, n] of [["91,000 EUR", "91000"], ["€ 4.500", "4500"], ["60k", "60000"], ["62.5K EUR", "62500"], ["2.5 years", "2.5"], ["30 days", "30"], ["none", null]]) {
+    assert.equal(A.numberIn(text), n, text);
+  }
+});
+
 await test("9.2 open questions are generated, or Needs you when generated answers are off", () => {
   const field = { question: "Why do you want to join us?", kind: "textarea", maxLength: 500 };
   assert.equal(ask(field).generate, true);

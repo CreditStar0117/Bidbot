@@ -1,7 +1,7 @@
 // The application queue in the real worker (tasks 11.1 and 11.3): saved jobs
 // from a step with Apply on join the queue, held ones wait, the plan ends
 // after its last application, a restart mid-fill starts the job again, and a
-// job is never submitted twice.
+// job is never submitted twice. A video answer is left to the person (9.3).
 import assert from "node:assert/strict";
 import {
   test, done, until, sleep, createChrome, createNetwork, loadWorker, quiet,
@@ -273,6 +273,48 @@ await test("11.3 the site's already-applied message marks the record applied by 
   assert.equal(page.submits, 0, "nothing was submitted");
   assert.equal(db.records[44].apply_status, "applied");
   assert.equal(db.records[44].applied_by, "person");
+});
+
+await test("11.3 a site that turns the submission away as already applied ends the job as already applied, not confirmed", async () => {
+  nextMinute();
+  const page = applyPage({
+    url: atsUrl(45),
+    adapter: "test",
+    steps: [basicFields()],
+    // Recruitee's answer to a second application: "You've already applied
+    // for this job. Thank you for your interest…"
+    afterSubmit: () => ({ situation: { kind: "already-applied", reason: "You've already applied for this job" } })
+  });
+  pages.set(atsUrl(45), page);
+  await worker.call({ type: "APPLY_JOB", key: listJob(45).key });
+  await until(() => jobFor(45)?.state === "already-applied", "the job to end as already applied", 30000);
+  assert.equal(page.submits, 1, "pressed once");
+  assert.equal(jobFor(45).reason, "You've already applied for this job (said after submit was pressed)");
+  assert.equal(db.records[45].apply_status, "applied");
+  assert.ok(!db.receipts.some((x) => x.record_id === 45 && x.outcome === "confirmed"), "no confirmation was claimed");
+});
+
+await test("9.3 a required video answer goes to Needs you; once recorded in the tab, Continue carries on there", async () => {
+  nextMinute();
+  const video = { id: "v1", kind: "file", widget: "video", question: "Tell us about yourself in a short video", required: true };
+  const page = applyPage({ url: atsUrl(46), adapter: "test", steps: [[...basicFields(), video]] });
+  pages.set(atsUrl(46), page);
+  await worker.call({ type: "APPLY_JOB", key: listJob(46).key });
+  await until(() => jobFor(46)?.state === "needs-you", "the job to need the person", 20000);
+  assert.equal(jobFor(46).need.kind, "question");
+  assert.match(jobFor(46).need.reason, /asks for a video: record it in the tab, then press Continue/);
+  assert.deepEqual(jobFor(46).need.questions.map((q) => [q.question, q.kind]), [[video.question, "file"]]);
+  assert.ok(page.fills.some((f) => f.question === "Email"), "the rest of the form was filled");
+  assert.equal(page.submits, 0);
+
+  // The person records the video in the tab, then presses Continue.
+  page.values.v1 = "video answer recorded";
+  nextMinute();
+  const r = await worker.call({ type: "APPLY_CONTINUE", id: jobFor(46).id });
+  assert.equal(r.ok, true, r.error);
+  await until(() => jobFor(46)?.state === "confirmed", "the job to be confirmed", 30000);
+  assert.equal(page.submits, 1);
+  assert.ok(!page.fills.some((f) => f.id === "v1"), "BidBot never filled the video");
 });
 
 await test("11.1 a job is queued once: Apply again on a queued record is refused", async () => {
