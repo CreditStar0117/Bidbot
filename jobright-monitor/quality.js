@@ -221,3 +221,159 @@ export function correctionsText(failures) {
     ...failures.map((f) => `- ${f}`)
   ].join("\n");
 }
+
+// ---------------------------------------------------------------------------
+// Lengthening short bullets
+//
+// A model cannot count words as it writes: asked for at least 25, it writes
+// about 25, and its bullets get shorter role by role. Writing the whole
+// answer again only moves the short bullets somewhere else. So the bullets
+// under the fewest words go back on their own, each beside its role, and
+// come back longer. Each rewrite is checked before it is used: as long as
+// the rule asks, not a run-on, every figure and every <strong> keyword of
+// the original kept, no other markup, no banned word, no placeholder. One
+// that fails the check leaves its original in place.
+// ---------------------------------------------------------------------------
+
+// The words a rewrite is asked for: a little over the floor, since a model
+// aims for the number it is given and lands either side of it.
+export const lengthTarget = (minWords) => ({ from: minWords + 5, to: minWords + 10 });
+// Past this a rewrite reads as a run-on, and is not used.
+const longestRewrite = (minWords) => Math.max(minWords * 2, minWords + 20);
+
+// The bullets under the rule's fewest words, in resume order, each with its
+// role and all of the role's bullets. Empty when the rule is off.
+export function shortBullets(parsed, rules) {
+  if (!rules?.minWords) return [];
+  const out = [];
+  (Array.isArray(parsed?.EXPERIENCE) ? parsed.EXPERIENCE : []).forEach((entry, i) => {
+    const role = roleOf(entry);
+    if (!role) return;
+    role.bullets.forEach((bullet, j) => {
+      const words = wordsIn(bullet);
+      if (words >= rules.minWords) return;
+      out.push({
+        id: `${i + 1}.${j + 1}`,
+        role: i,
+        bullet: j,
+        company: text(role.company) || `role ${i + 1}`,
+        title: text(role.title),
+        dates: text(role.dates),
+        text: String(bullet),
+        words,
+        roleBullets: role.bullets.map(String)
+      });
+    });
+  });
+  return out;
+}
+
+// The request for those bullets: a fixed instruction, and as JSON each role
+// that has one, once, with all its bullets in order and an id on each to
+// lengthen. Nothing from the profile's prompt, master resume or the job goes
+// with them; the bullets already carry the job's terms.
+export function lengthenMessages(items, rules) {
+  const { from, to } = lengthTarget(rules.minWords);
+  const banned = rules.banned?.length ? rules.banned.map((w) => `"${w}"`).join(", ") : "";
+  const system = [
+    "You lengthen resume bullets that are too short.",
+    "Each role below lists its bullets in order. Rewrite only the bullets that have an id; the others are there so you know the role.",
+    `Rewrite each of those bullets to ${from}-${to} words, and never fewer than ${rules.minWords}, by adding concrete technical detail about its problem, its solution or its impact.`,
+    "- Keep its meaning and its opening verb.",
+    "- Keep every figure (number or percentage) exactly as written.",
+    "- Keep every <strong>...</strong> keyword exactly as written, tags included. Use no other markup.",
+    "- Add no employer, client, product, figure or technology that is not already in the bullet or in its role's other bullets.",
+    "- Do not repeat what the role's other bullets already say.",
+    ...(banned ? [`- Never use these words, in any tense: ${banned}.`] : []),
+    'Return only JSON, with no code fence: {"bullets": [{"id": "<id>", "text": "<the rewritten bullet>"}]}, one entry for each bullet with an id, same ids.'
+  ].join("\n");
+  const roles = new Map();
+  for (const it of items) {
+    if (!roles.has(it.role)) {
+      roles.set(it.role, {
+        role: [it.title, it.company, it.dates].filter(Boolean).join(" | "),
+        bullets: it.roleBullets.map((text) => ({ text }))
+      });
+    }
+    roles.get(it.role).bullets[it.bullet] = { id: it.id, words: it.words, text: it.text };
+  }
+  // Compact: indentation would be paid for in tokens.
+  const user = JSON.stringify({ roles: [...roles.values()] });
+  return [
+    { role: "system", content: system },
+    { role: "user", content: user }
+  ];
+}
+
+const strongTerms = (s) => [...String(s).matchAll(/<strong>([\s\S]*?)<\/strong>/gi)].map((m) => m[1].trim());
+const figures = (s) => plain(s).match(/\d+(?:[.,]\d+)*/g) || [];
+const OTHER_MARKUP = /<(?!\/?strong>)[^>]*>/i;
+
+// Why a rewrite cannot replace its bullet, or null when it can.
+function rewriteProblem(original, rewrite, rules) {
+  if (typeof rewrite !== "string" || !rewrite.trim()) return "no rewrite came back";
+  const n = wordsIn(rewrite);
+  if (n < rules.minWords) return `${n} words, at least ${rules.minWords}`;
+  if (n > longestRewrite(rules.minWords)) return `${n} words, too long`;
+  if (OTHER_MARKUP.test(rewrite)) return "markup other than <strong>";
+  const kept = strongTerms(rewrite).map(norm);
+  const lost = strongTerms(original).find((t) => !kept.includes(norm(t)));
+  if (lost !== undefined) return `the keyword "${lost}" was dropped`;
+  const nums = figures(rewrite);
+  const changed = figures(original).find((f) => !nums.includes(f));
+  if (changed !== undefined) return `the figure ${changed} was dropped`;
+  const word = (rules.banned || []).find((w) => bannedRe(w).test(plain(rewrite)) && !bannedRe(w).test(plain(original)));
+  if (word) return `uses "${word}"`;
+  // match, not test: PLACEHOLDER is global, and test would keep its place.
+  if (rewrite.match(PLACEHOLDER)) return "a placeholder";
+  return null;
+}
+
+// JSON as a model writes it: fenced or not, with words around it.
+function readJson(raw) {
+  const s = String(raw ?? "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+  const start = s.indexOf("{");
+  const end = s.lastIndexOf("}");
+  if (start === -1 || end <= start) throw new Error("the answer has no JSON object");
+  try {
+    return JSON.parse(s.slice(start, end + 1));
+  } catch (err) {
+    throw new Error(`the answer's JSON could not be read (${err.message})`);
+  }
+}
+
+function withBullet(entry, j, value) {
+  if (Array.isArray(entry)) {
+    const copy = [...entry];
+    copy[4 + j] = value;
+    return copy;
+  }
+  const bullets = [...entry.bullets];
+  bullets[j] = value;
+  return { ...entry, bullets };
+}
+
+// The answer to lengthenMessages, applied to a copy of `parsed`. Throws when
+// the answer cannot be read at all. `lengthened` lists the bullets replaced,
+// `kept` the ones left as they were and why.
+export function applyLengthened(parsed, items, raw, rules) {
+  const data = readJson(raw);
+  const list = Array.isArray(data?.bullets) ? data.bullets : [];
+  const byId = new Map(list.filter((b) => b && typeof b === "object").map((b) => [String(b.id), b.text]));
+  const experience = [...parsed.EXPERIENCE];
+  const lengthened = [];
+  const kept = [];
+  for (const it of items) {
+    const rewrite = byId.get(it.id);
+    const name = `${it.company} bullet ${it.bullet + 1}`;
+    const problem = rewriteProblem(it.text, rewrite, rules);
+    if (problem) {
+      kept.push({ id: it.id, name, why: problem });
+      continue;
+    }
+    const value = rewrite.trim();
+    experience[it.role] = withBullet(experience[it.role], it.bullet, value);
+    lengthened.push({ id: it.id, name, from: it.words, to: wordsIn(value) });
+  }
+  return { parsed: { ...parsed, EXPERIENCE: experience }, lengthened, kept };
+}

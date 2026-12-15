@@ -16,6 +16,24 @@ In a scheduled run, every parsed answer SHALL be checked against its profile's q
 - **WHEN** a scheduled job's answer meets every rule of its profile
 - **THEN** it is saved without a hold
 
+### Requirement: Short bullets are lengthened before the gate
+When a profile sets a minimum number of words per bullet, the bullets under it SHALL be sent to the model on their own, each with its role and the role's other bullets, to be lengthened; bullets still short SHALL be sent once more. The resume SHALL then be built and checked again. This SHALL apply to scheduled and attended runs alike. If the request fails, the bullets SHALL stay as they were and the job SHALL say why.
+
+#### Scenario: Short bullets fixed without a regeneration
+- **WHEN** a scheduled job's answer has a bullet of 9 words under a 25-word minimum, and its rewrite passes its check
+- **THEN** the rewrite is saved, the job is saved without a hold, and no regeneration is counted
+
+#### Scenario: The request fails
+- **WHEN** the lengthen request answers with an error
+- **THEN** the answer is saved as it came, its short bullets are listed by the gate, and the job's row says the bullets were not lengthened and why
+
+### Requirement: A rewrite replaces its bullet only when it passes its check
+A rewrite SHALL replace its bullet only if it reaches the minimum, is at most twice the minimum, keeps every figure and every `<strong>` keyword of the original, and adds no other markup, no banned word and no placeholder.
+
+#### Scenario: A rewrite drops a keyword
+- **WHEN** a bullet's rewrite leaves out a `<strong>` keyword of the original
+- **THEN** that bullet is sent once more, and kept as it was if the second rewrite fails its check too
+
 ### Requirement: A failing answer is regenerated once, then held
 An answer failing the gate SHALL be regenerated once, with the failures listed after the job description and master resume; the prompt SHALL be sent unchanged. If the second answer also fails, the job SHALL be saved held for review with the failures as reasons, and SHALL stay pending even when its country tab is Automatic.
 
