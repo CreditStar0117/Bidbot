@@ -88,6 +88,51 @@ try {
     assert.ok(r.three.includes("Saved, held for your review — it stays pending until approved"), r.three.join(" | "));
   });
 
+  await test("lengthen: a job row says how many short bullets were lengthened, and why any was kept or none was", async () => {
+    const r = await panel.run(async () => {
+      const { until, text, send } = window.h;
+      const job = (n) => ({ key: `https://ejobs.example/posting/${n}`, href: `https://ejobs.example/posting/${n}`, title: `Engineer ${n}`, company: `Co ${n}`, source: "ejobs" });
+      const base = { ok: true, descriptionFound: true, descriptionText: "x", descriptionHtml: "<p>x</p>" };
+      const resume = (extra) => ({ ok: true, html: "<html></html>", raw: "const resume = {};", warnings: [], gate: [], ...extra });
+      const l = (name) => ({ id: "x", name, from: 21, to: 31 });
+      const rows = [
+        [4, resume({ lengthened: [l("Deloitte bullet 4"), l("Bigstep bullet 2")], notLengthened: [] })],
+        [
+          5,
+          resume({
+            lengthened: [l("Deloitte bullet 4")],
+            notLengthened: [{ id: "y", name: "Bigstep bullet 2", why: 'the keyword "Ansible" was dropped' }],
+            gate: ["Bigstep bullet 2: 22 words, at least 25"]
+          })
+        ],
+        [
+          6,
+          resume({
+            lengthened: [],
+            notLengthened: [{ id: "z", name: "Info World bullet 1", why: "the figure 4 was dropped" }],
+            gate: ["Info World bullet 1: 21 words, at least 25"]
+          })
+        ]
+      ];
+      for (const [n, res] of rows) {
+        await send({ type: "JOB_ADDED", job: job(n) });
+        await send({ type: "JOB_DETAIL", key: job(n).key, detail: { ...base, resume: res, save: { ok: true } } });
+      }
+      const rowFor = (n) => [...document.querySelectorAll("li")].find((li) => li.textContent.includes(`Engineer ${n}`));
+      await until(() => rowFor(6)?.textContent.includes("Not lengthened"));
+      const notes = (n) => [...rowFor(n).querySelectorAll(".job-note")].map(text);
+      return { four: notes(4), five: notes(5), six: notes(6) };
+    });
+    assert.ok(r.four.includes("Lengthened 2 short bullets"), r.four.join(" | "));
+    assert.ok(!r.four.some((n) => n.startsWith("Quality:")), r.four.join(" | "));
+    assert.ok(
+      r.five.includes('Lengthened 1 short bullet · 1 kept as written: Bigstep bullet 2 (the keyword "Ansible" was dropped)'),
+      r.five.join(" | ")
+    );
+    assert.ok(r.five.includes("Quality: Bigstep bullet 2: 22 words, at least 25"), r.five.join(" | "));
+    assert.ok(r.six.includes("Not lengthened: Info World bullet 1 (the figure 4 was dropped)"), r.six.join(" | "));
+  });
+
   await panel.shot(path.join(shots, "bidbot-quality.png"));
   await test("5.x no errors in the page", async () => {
     assert.deepEqual(panel.problems, []);

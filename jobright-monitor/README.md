@@ -93,6 +93,78 @@ Jobright's recommend page has no search to filter: it shows what your
 Jobright job preferences ask for. Setting the work model there to remote only
 means fewer of its cards are dropped here.
 
+## Country only
+
+Remote is not the same as remote from here. The same remote search returns
+*Berlin, Germany · Remote* — remote inside Germany, for people who already
+live and may work there — beside *Europe · Remote*, which someone in
+Bucharest can actually take. One EU run of fifty cards had eleven of the
+second kind; the other thirty-nine were applications nobody would read.
+
+Settings → Profile → **Bid only in** takes a country name. Blank, which is
+how every profile starts, bids on every country, exactly as before. Both EU
+templates ship with Romania.
+
+Under it, **The posting must name the country itself** narrows it the rest of
+the way. Off, a job is kept whenever a place it names leaves the country in,
+regions included: *Europe · Remote* is a job someone in Bucharest can take,
+and most European remote roles are posted exactly that way. On, the posting
+has to say Romania, Bucharest or the like, and the Europe-wide ones are
+dropped with the German ones. That is a far narrower bid — of the fifty cards
+in that run, eleven survive it off and one survives it on — so turn it on only
+when you mean to apply nowhere else.
+
+| Card says | Off | On |
+| --- | --- | --- |
+| `Bucharest, Romania` | kept | kept |
+| `Europe`, `EU`, `EMEA`, `anywhere` | kept | dropped |
+| `Berlin, Germany`, `Poland` | dropped | dropped |
+| no place at all | kept | kept |
+
+With a country set, each job is checked twice, the way the remote rule is
+(`country.js`, imported by the worker — nothing is injected into a page):
+
+- **The card, as it arrives** — the place the board printed on it ("Poland",
+  "Lisbon, Portugal", "Europe") and the place its title sets off
+  ("… (Remote from Poland)"). A card anchored elsewhere is dropped like a
+  duplicate: never listed, never stored, never opened, and the collector is
+  never even asked about it. The queue line counts them: `· 39 elsewhere`.
+- **The posting, once read** — sentences that bind where the holder must
+  live: "you must be based in Germany", "candidates need to be located in
+  Poland", "we can only hire in the Netherlands", "residents of Spain only",
+  "you must have the right to work in Ireland". The row says why, e.g.
+  *Not Romania · Germany per the description — "must be based in germany" ·
+  skipped*, and no resume is written or sent.
+
+What counts:
+
+- **A region the country belongs to is open to it.** "Europe", "European
+  Union", "EU", "EEA", "EMEA", "CEE", "Eastern Europe", "Balkans",
+  "anywhere" and "worldwide" all keep a Romanian job. "Nordics", "DACH",
+  "Benelux", "Baltics", "Western Europe", "LATAM" and "APAC" do not.
+- **On a card, the country wins over the places beside it.** "Europe (Poland
+  preferred)" and "Romania, Bulgaria, Poland" are both kept.
+- **In a posting, a sentence that binds where the holder lives beats the
+  card.** A card filed under "Europe" whose description says the person must
+  be based in Germany is a German job. With the strict box ticked such a
+  sentence can still only rule a job out, never in on a region alone: "you
+  must be authorised to work in the EU" on a Bucharest posting leaves the
+  card to speak rather than dropping it for saying EU.
+- **Only such sentences count in a description.** A Berlin headquarters,
+  customers in the US or colleagues in Brazil say nothing about where the
+  holder lives, and none of them drops a job.
+- **A job that names no place is kept** — it came from the board's own
+  search, the same benefit of the doubt the remote rule gives. That holds
+  with the strict box ticked too: the Romanian boards often print no place
+  at all, and dropping every such card would silence them.
+- **A language is not a place**: "Java / JEE Software Engineer with German"
+  is not a German job.
+
+The country names and the places that stand for them — a few dozen cities
+per market, not a gazetteer — are the two tables at the top of `country.js`.
+A board that starts printing a place neither table knows is kept, so the
+fix is a line in `COUNTRIES`.
+
 ## What matches what
 
 ```
@@ -323,8 +395,8 @@ before regions existed is a US profile.
 ### Saved profiles and the EU templates
 
 Settings → Profile → **Saved profiles** keeps a whole setup — prompt, master
-resume, fixed summary, resume style, region, country and applicant — under a
-name. **Load** fills the form and leaves it unsaved (**Save** applies it,
+resume, fixed summary, resume style, region, country, the country it bids in
+and applicant — under a name. **Load** fills the form and leaves it unsaved (**Save** applies it,
 **Revert** undoes it); **Save as** stores the form under the name and makes it
 the active profile in one step. The API key is never part of a named profile:
 **Load** keeps whatever key is typed.
@@ -336,7 +408,8 @@ Two templates ship with the extension, under `presets/`:
 - **EU · Data engineer** — data and big-data roles; headline "Senior Data
   Engineer".
 
-Both set Region EU, country Romania and the EU-1 style, and share one master
+Both set Region EU, country Romania, **Bid only in** Romania (with the strict
+box off) and the EU-1 style, and share one master
 resume (`presets/eu-master-resume.txt`) and one fixed summary. To start:
 
 1. Settings → Profile → pick a template → **Load**.
@@ -563,8 +636,9 @@ Job bid tab:
   with an adapter: **Greenhouse** (job-boards.greenhouse.io,
   boards.greenhouse.io, their EU hosts, and their forms embedded in an
   employer's page), **Lever** (jobs.lever.co, jobs.eu.lever.co), **Ashby**
-  (jobs.ashbyhq.com) and **Workable** (apply.workable.com). To watch the first
-  few, set them to Supervised under **Sites**.
+  (jobs.ashbyhq.com), **Workable** (apply.workable.com), **Teamtailor**
+  (<company>.teamtailor.com) and **Recruitee** (<company>.recruitee.com). To
+  watch the first few, set them to Supervised under **Sites**.
 - **Supervised**: fills to the last step, then waits under **Waiting for
   approval**. **Approve** brings the tab forward and BidBot presses submit.
   The default for every other site.
@@ -644,7 +718,7 @@ The engine fills any form on its own; an adapter tells it only what it cannot
 guess for one site, and lets that site start automatic. An adapter ships only
 when the site's saved pages pass.
 
-Four ship:
+Six ship:
 - `apply-greenhouse.js`: a closed posting sends you back to the board with
   `?error=true`; the confirmation page.
 - `apply-lever.js`: Current location must be one of Lever's suggestions; the
@@ -655,13 +729,28 @@ Four ship:
   to a success box in the employer's own words.
 - `apply-workable.js`: a closed posting sends you back to the job list with
   `?not_found=true`; Workable's words after submitting.
+- `apply-teamtailor.js`: the posting's Apply opens the form over the page, so
+  BidBot goes to the form's own page instead; a posting that no longer exists.
+  Teamtailor's words after submitting have not been seen; the engine's general
+  reading of a confirmation applies.
+- `apply-recruitee.js`: the form waits hidden in a tab of the posting, so
+  BidBot goes to its own page (`/o/<job>/c/new`); the success tab, the
+  already-applied tab. A question answered by video is left to you: the rest
+  of the form is filled, the job goes to Needs you naming the question, and
+  once you have recorded it in the tab, **Continue** carries on there.
 
 The rest of those forms the engine handles by itself:
 - React-Select dropdowns, the country code beside the phone, the location box;
 - uploads that replace their file box;
 - radios drawn over hidden ones (Workable);
 - a question in a label that points at nothing (Ashby);
-- a Submit button held disabled for a moment (Workable).
+- a Submit button held disabled for a moment (Workable);
+- a "Required" said to screen readers beside the "*" (Teamtailor);
+- a phone box that keeps its calling code in its own text (Recruitee);
+- a number box, which takes the number alone ("91000 EUR" → 91000).
+
+The locator follows an ATS posting's own Apply too (Lever's `/apply`, Ashby's
+`/application`), so a board's link may take two hops to the form.
 
 SmartRecruiters has no adapter: its form sits behind a DataDome check, which
 BidBot does not answer, so it has not been saved or tried. It stays
@@ -673,7 +762,9 @@ reports every field and the final check. It never submits. Every request but
 a GET is failed, except a GraphQL query, which only reads (Ashby loads its
 form with one). An upload to the site's storage is answered on this machine,
 so the file never leaves it. Ashby saves each answer to its server as it is
-typed; on the live check those saves are failed too.
+typed; on the live check those saves are failed too. Teamtailor asks its own
+server for an upload slot before uploading the resume; that request is failed
+too, so on the live check the upload is not seen to finish.
 
 Pages already saved from real sites, with scripts and personal details
 removed, are in `test/fixtures/apply/`:
@@ -682,6 +773,10 @@ removed, are in `test/fixtures/apply/`:
 - Ashby's and Workable's form and closed pages. Their confirmations show only
   after a real application, so those two pages are built from each site's own
   page code and words;
+- Teamtailor's posting, form, closed and missing pages;
+- Recruitee's posting, two forms (one with a video question) and closed page.
+  Its success and already-applied pages are built from its own form page,
+  which holds both tabs hidden beside the form;
 - an employer's own form under `vistulo/`.
 
 Each file's first comment says where it came from. `test/saved-pages.test.mjs`
@@ -692,12 +787,15 @@ and `test/adapters.test.mjs` run on them.
    no personal data in them.
 2. Write `apply-<site>.js`, which calls `BidbotApplyKit.use({ name, hosts, … })`
    with only what the site needs: `formRoot`, `steps`, `setters`, `kindOf`,
-   `dropZone`, `ignore`, `groupOf`, `confirmation`, `alreadyApplied`,
-   `closed`, `signIn`, `assessment` (see the top of `content-apply-kit.js`).
+   `dropZone`, `ignore`, `include`, `groupOf`, `confirmation`,
+   `alreadyApplied`, `closed`, `signIn`, `assessment` (see the top of
+   `content-apply-kit.js`). Where the posting's own Apply does not lead to the
+   form by a link (a tab, an overlay), set `BidbotApplyLink.board` to name the
+   form's page, as `apply-recruitee.js` does.
 3. Add `{ name, hosts, file: "apply-<site>.js" }` to `ADAPTERS` in
    `applying.js`, so the file is put into frames BidBot injects the kit into.
-4. In `manifest.json`, add the hosts to `host_permissions`, and to the
-   `content_scripts` entry that loads `pagecheck.js` and
+4. In `manifest.json`, add the hosts to `host_permissions`, and give them a
+   `content_scripts` entry that loads `pagecheck.js`, `applylink.js` and
    `content-apply-kit.js`, with the adapter file after them.
 5. Add a test that walks the saved pages: every field filled and kept, the
    right files uploaded, the final check passed, submit pressed and the
@@ -1188,6 +1286,7 @@ to `0` — it is the only place the threshold appears.
 | File             | Role |
 |------------------|------|
 | `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
+| `country.js`     | Country only: the countries, the cities and the regions a job's place can name, and the rules the worker drops jobs anchored to another country by. Imported by `background.js`; never injected into a page |
 | `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
 | `content-dice.js` | The same for dice.com: cards, later pages by fetch, the job page |
@@ -1211,7 +1310,7 @@ to `0` — it is the only place the threshold appears.
 | `answers.js`     | The answer engine: the question bank, and each field's answer from details, stored answers, the master resume or the form's options |
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
 | `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
-| `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups) |
+| `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js`, `apply-teamtailor.js`, `apply-recruitee.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups; where Teamtailor's and Recruitee's forms stand; Recruitee's video questions) |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`). `test/live-ats.mjs` checks the adapters on live forms, by hand, without submitting |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |
@@ -1389,7 +1488,30 @@ The EU templates ship the rules their prompts ask for: the five fixed roles,
 "Architected" or "Collaborated" in any tense, and the headline — "Senior
 Software Engineer" or "Senior Data Engineer".
 
-What happens to an answer that breaks a rule depends on who is watching:
+**Short bullets are lengthened first.** A model cannot count words as it
+writes: asked for 25, it writes about 25, and its bullets get shorter role by
+role. So when **Words per bullet, at least** is set, the bullets under it go
+back to the same model in one small request of their own: each role that has
+one, once, with all its bullets and the short ones marked, and nothing else
+from the profile or the job. It asks for five to ten words over the floor
+(30–35 for 25). Each rewrite is
+used only if it reaches the floor, is not a run-on (at most twice the floor),
+keeps every figure and every `<strong>` keyword of the original, adds no other
+markup, no word from **Words never used** and no placeholder. What is still
+short gets one more request. Then the resume is built and checked again.
+
+- Any rewrite that fails its check leaves its bullet as it was. If the
+  request fails, or its answer cannot be read, every short bullet stays as it
+  was, and the row says why ("short bullets not lengthened: …").
+- The job's row says how many bullets were lengthened, and names any kept as
+  written with the reason.
+- **Answer** in the row still shows the model's first answer. The saved resume
+  has the rewrites.
+- The request's tokens count with the answer's.
+
+This happens in every run, Start, Manual and plans, before the steps below.
+
+What happens to an answer that still breaks a rule depends on who is watching:
 
 - **A plan run** writes it once more, the broken rules listed after the job
   description and master resume. If the second answer passes it is saved as

@@ -64,40 +64,50 @@
         "https://boards.eu.greenhouse.io/*",
         "https://job-boards.eu.greenhouse.io/*"
       ],
-      "js": ["pagecheck.js", "content-apply-kit.js", "apply-greenhouse.js"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js", "apply-greenhouse.js"],
       "run_at": "document_idle",
       "all_frames": true
     },
     {
       "matches": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*"],
-      "js": ["pagecheck.js", "content-apply-kit.js", "apply-lever.js"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js", "apply-lever.js"],
       "run_at": "document_idle",
       "all_frames": true
     },
     {
       "matches": ["https://jobs.ashbyhq.com/*"],
-      "js": ["pagecheck.js", "content-apply-kit.js", "apply-ashby.js"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js", "apply-ashby.js"],
       "run_at": "document_idle",
       "all_frames": true
     },
     {
       "matches": ["https://apply.workable.com/*"],
-      "js": ["pagecheck.js", "content-apply-kit.js", "apply-workable.js"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js", "apply-workable.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://*.teamtailor.com/*"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js", "apply-teamtailor.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://*.recruitee.com/*"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js", "apply-recruitee.js"],
       "run_at": "document_idle",
       "all_frames": true
     },
     {
       "matches": [
         "https://jobs.smartrecruiters.com/*",
-        "https://*.teamtailor.com/*",
-        "https://*.recruitee.com/*",
         "https://*.jobs.personio.de/*",
         "https://*.jobs.personio.com/*",
         "https://*.bamboohr.com/*",
         "https://*.breezy.hr/*",
         "https://join.com/*"
       ],
-      "js": ["pagecheck.js", "content-apply-kit.js"],
+      "js": ["pagecheck.js", "applylink.js", "content-apply-kit.js"],
       "run_at": "document_idle",
       "all_frames": true
     },

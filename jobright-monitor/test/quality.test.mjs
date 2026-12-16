@@ -7,7 +7,7 @@ import {
   test, done, until, createChrome, createNetwork, loadWorker, quiet,
   fakeBoards, fakePostings, card, profile
 } from "./harness.mjs";
-import { parseRules, checkAnswer, EU_QUALITY, correctionsText } from "../quality.js";
+import { parseRules, checkAnswer, EU_QUALITY, correctionsText, shortBullets, lengthenMessages, applyLengthened } from "../quality.js";
 
 // ---- a canned answer in the EU prompts' shape ---------------------------------
 
@@ -162,6 +162,88 @@ await test("5.3 the corrections come as a short list under their own heading", (
   );
 });
 
+// ---- lengthening short bullets, on canned answers ---------------------------------
+
+// 9 words; the rewrite below keeps its keyword and figure, and has 32.
+const SHORT = "Built a <strong>Spark</strong> job that cut costs by 12%.";
+const LONG =
+  "Built a <strong>Spark</strong> job that cut costs by 12% by replacing nightly full-table scans with partition-pruned incremental reads, tuning shuffle partitions and caching reference data that several downstream reports reused every day.";
+const withShort = (at = [[1, 1]]) =>
+  euParsed({ edit: (p) => at.forEach(([r, b]) => (p.EXPERIENCE[r][4 + b] = SHORT)) });
+const reply = (bullets) => JSON.stringify({ bullets });
+
+await test("lengthen: the bullets under the fewest words, each with its role and the role's bullets", () => {
+  const items = shortBullets(withShort(), rules);
+  assert.equal(items.length, 1);
+  const [it] = items;
+  assert.equal(it.id, "2.2");
+  assert.equal(it.company, "Deloitte");
+  assert.equal(it.title, "Big Data Engineer");
+  assert.equal(it.words, 9);
+  assert.equal(it.text, SHORT);
+  assert.equal(it.roleBullets.length, 5);
+  assert.equal(it.roleBullets[1], SHORT);
+  assert.deepEqual(shortBullets(euParsed(), rules), [], "a clean answer has none");
+  assert.deepEqual(shortBullets(withShort(), { ...rules, minWords: null }), [], "the rule off, none");
+});
+
+await test("lengthen: the request asks for a little over the floor, names the banned words, and carries only the bullets", () => {
+  const [system, user] = lengthenMessages(shortBullets(withShort(), rules), rules);
+  assert.equal(system.role, "system");
+  assert.match(system.content, /^You lengthen resume bullets/);
+  assert.match(system.content, /to 30-35 words, and never fewer than 25/);
+  assert.match(system.content, /"Led", "Leading", "Architected"/);
+  const body = JSON.parse(user.content);
+  assert.deepEqual(Object.keys(body), ["roles"]);
+  assert.equal(body.roles.length, 1, "each role once");
+  assert.equal(body.roles[0].role, "Big Data Engineer | Deloitte | May 2019 - Feb 2020");
+  assert.equal(body.roles[0].bullets.length, 5, "all of its bullets, in order");
+  assert.deepEqual(body.roles[0].bullets[1], { id: "2.2", words: 9, text: SHORT });
+  assert.deepEqual(Object.keys(body.roles[0].bullets[0]), ["text"], "the others carry no id");
+  assert.ok(!user.content.includes(SUMMARY), "nothing but the bullets");
+  const two = JSON.parse(lengthenMessages(shortBullets(withShort([[1, 1], [1, 3], [3, 0]]), rules), rules)[1].content);
+  assert.deepEqual(two.roles.map((r) => r.bullets.filter((b) => b.id).map((b) => b.id)), [["2.2", "2.4"], ["4.1"]]);
+});
+
+await test("lengthen: a rewrite that keeps its keyword and figure replaces the bullet, and the answer then passes", () => {
+  const parsed = withShort();
+  const items = shortBullets(parsed, rules);
+  const r = applyLengthened(parsed, items, "```json\n" + reply([{ id: "2.2", text: LONG }]) + "\n```", rules);
+  assert.deepEqual(r.lengthened, [{ id: "2.2", name: "Deloitte bullet 2", from: 9, to: 32 }]);
+  assert.deepEqual(r.kept, []);
+  assert.equal(r.parsed.EXPERIENCE[1][5], LONG);
+  assert.equal(parsed.EXPERIENCE[1][5], SHORT, "the answer given is not changed");
+  assert.deepEqual(check(r.parsed), []);
+});
+
+await test("lengthen: a rewrite that fails its check leaves the bullet as it was, saying why", () => {
+  const cases = [
+    [LONG.replace("<strong>Spark</strong>", "Spark"), 'the keyword "Spark" was dropped'],
+    [LONG.replace("12%", "15%"), "the figure 12 was dropped"],
+    ["Built a <strong>Spark</strong> job that cut costs by 12% quickly.", "10 words, at least 25"],
+    [`${LONG} ${LONG}`, "64 words, too long"],
+    [LONG.replace("Built", "Led and built"), 'uses "Led"'],
+    [LONG.replace("reports", "<em>reports</em>"), "markup other than <strong>"],
+    [LONG.replace("reports", "reports for [CLIENT]"), "a placeholder"]
+  ];
+  for (const [text, why] of cases) {
+    const parsed = withShort();
+    const r = applyLengthened(parsed, shortBullets(parsed, rules), reply([{ id: "2.2", text }]), rules);
+    assert.deepEqual(r.lengthened, [], why);
+    assert.deepEqual(r.kept, [{ id: "2.2", name: "Deloitte bullet 2", why }]);
+    assert.equal(r.parsed.EXPERIENCE[1][5], SHORT, why);
+  }
+  const parsed = withShort();
+  const missing = applyLengthened(parsed, shortBullets(parsed, rules), reply([{ id: "9.9", text: LONG }]), rules);
+  assert.deepEqual(missing.kept, [{ id: "2.2", name: "Deloitte bullet 2", why: "no rewrite came back" }]);
+});
+
+await test("lengthen: an answer with no JSON cannot be applied", () => {
+  const parsed = withShort();
+  assert.throws(() => applyLengthened(parsed, shortBullets(parsed, rules), "Sure! Here they are.", rules), /no JSON object/);
+  assert.throws(() => applyLengthened(parsed, shortBullets(parsed, rules), "{bullets: oops}", rules), /could not be read/);
+});
+
 // ---- the worker ---------------------------------------------------------------------
 
 quiet();
@@ -209,10 +291,14 @@ await test("5.1 Save refuses rules it cannot read, and keeps good ones", async (
   await worker.call({ type: "SET_PROFILE", patch: { ...euProfile } });
 });
 
-// Answers in order: answers[n - 1] for the nth OpenAI call of a test.
+// Answers in order: answers[n - 1] for the nth OpenAI call of a test. A
+// request to lengthen short bullets goes to `lengthenReply` instead.
 let answers = [];
 let calls = 0;
+let lengthenReply = null;
+const isLengthen = (body) => /^You lengthen resume bullets/.test(body?.messages?.[0]?.content || "");
 net.openai = (body) => {
+  if (isLengthen(body)) return lengthenReply(body);
   const parsed = answers[Math.min(calls++, answers.length - 1)];
   return { status: 200, json: { model: body.model, choices: [{ message: { content: source(parsed) } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } };
 };
@@ -287,6 +373,26 @@ await test("5.3 fail twice: saved with hold and the reasons; the history counts 
   assert.deepEqual(job.detail.resume.hold, ["Deloitte: 4 bullets, expected 5"]);
 });
 
+// 24 words with no figure and no banned word, added to each bullet asked for.
+const PAD = "by profiling the slowest paths, adding regression checks and documenting each change so later releases stayed predictable for every team that depended on them";
+const lengthenAnswer = (rewrite) => (body) => {
+  const bullets = JSON.parse(body.messages[1].content).roles.flatMap((r) => r.bullets.filter((b) => b.id));
+  const content = reply(bullets.map((b) => ({ id: b.id, text: rewrite(b.text) })));
+  return { status: 200, json: { model: body.model, choices: [{ message: { content } }], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } } };
+};
+const padded = (text) => `${text.replace(/\.$/, "")} ${PAD}.`;
+
+// Before any run started with Start: a plan right after one on the same board
+// can find the board's harvest already over.
+await test("lengthen: in a plan run, lengthened bullets need no second answer", async () => {
+  lengthenReply = lengthenAnswer(padded);
+  const { pair, openai, saves } = await planWith([withShort()]);
+  assert.equal(openai.length, 2);
+  assert.equal(pair.regenerated, 0);
+  assert.equal(pair.saved, 1);
+  assert.equal(saves[0].body.hold, undefined);
+});
+
 await test("5.3 a run started with Start warns and saves, with no regeneration and no hold", async () => {
   answers = [euParsed({ skills: SKILLS.slice(0, 5) })];
   calls = 0;
@@ -305,6 +411,70 @@ await test("5.3 a run started with Start warns and saves, with no regeneration a
   assert.equal(job.detail.resume.hold, undefined);
   const save = net.requests.find((x) => x.url.endsWith("/save-data"));
   assert.equal(save.body.hold, undefined);
+});
+
+// ---- lengthening short bullets, in the worker -----------------------------------------
+
+async function startWith(list) {
+  answers = list;
+  calls = 0;
+  boardCards = [card("ejobs", ++n, `Engineer ${n}`)];
+  net.requests.length = 0;
+  const before = (await worker.call({ type: "GET_HISTORY" })).history.length;
+  const r = await worker.call({ type: "START", options: { source: "ejobs", searchTitle: "software engineer" } });
+  assert.equal(r.ok, true, r.error);
+  const job = await until(async () => {
+    const { jobs = [] } = await chrome.storage.local.get("jobs");
+    return jobs.find((j) => j.title === `Engineer ${n}` && j.detail?.save);
+  }, "the job to be saved");
+  await worker.call({ type: "STOP" });
+  // The run's entry is written as it closes: waited for, so the next test's
+  // count of entries starts after it.
+  await until(async () => (await worker.call({ type: "GET_HISTORY" })).history.length === before + 1, "the run to close");
+  return {
+    resume: job.detail.resume,
+    openai: net.requests.filter((x) => x.url.startsWith("https://api.openai.com/")),
+    saves: net.requests.filter((x) => x.url.endsWith("/save-data"))
+  };
+}
+
+await test("lengthen: in a run you started, short bullets are lengthened before the check, and the rewrite is saved", async () => {
+  lengthenReply = lengthenAnswer(padded);
+  const { resume, openai, saves } = await startWith([withShort([[1, 1], [3, 4]])]);
+  assert.equal(openai.length, 2, "the answer, then one lengthen request");
+  assert.ok(isLengthen(openai[1].body));
+  assert.equal(openai[1].body.model, euProfile.model);
+  const asked = JSON.parse(openai[1].body.messages[1].content).roles.flatMap((r) => r.bullets.filter((b) => b.id).map((b) => b.id));
+  assert.deepEqual(asked, ["2.2", "4.5"]);
+  assert.deepEqual(resume.gate, []);
+  assert.deepEqual(resume.lengthened.map((l) => [l.name, l.from, l.to]), [["Deloitte bullet 2", 9, 33], ["Bigstep bullet 5", 9, 33]]);
+  assert.deepEqual(resume.notLengthened, []);
+  assert.ok(resume.raw.includes(SHORT), "the answer is kept as it came");
+  assert.equal(resume.usage.total_tokens, 25, "both requests' tokens");
+  assert.equal(saves.length, 1);
+  assert.ok(saves[0].body.resume.includes("adding regression checks"), "the saved resume has the rewrite");
+  assert.ok(!saves[0].body.resume.includes("cut costs by 12%."), "and not the short bullet");
+});
+
+await test("lengthen: a rewrite that fails its check is asked for once more", async () => {
+  let round = 0;
+  lengthenReply = (body) =>
+    lengthenAnswer((text) => (++round === 1 ? padded(text).replace("<strong>Spark</strong>", "Spark") : padded(text)))(body);
+  const { resume, openai } = await startWith([withShort()]);
+  assert.equal(openai.length, 3, "the answer and two lengthen requests");
+  assert.deepEqual(resume.lengthened.map((l) => l.name), ["Deloitte bullet 2"]);
+  assert.deepEqual(resume.notLengthened, []);
+  assert.deepEqual(resume.gate, []);
+});
+
+await test("lengthen: when it fails, the answer is kept as it came, the gate lists the short bullet, and the row says why", async () => {
+  lengthenReply = () => ({ status: 500, json: { error: { message: "The server had an error" } } });
+  const { resume, openai, saves } = await startWith([withShort()]);
+  assert.equal(openai.length, 2, "not asked again after a failed request");
+  assert.deepEqual(resume.gate, ["Deloitte bullet 2: 9 words, at least 25"]);
+  assert.ok(resume.warnings.includes("short bullets not lengthened: HTTP 500 — The server had an error"), resume.warnings.join(" | "));
+  assert.deepEqual(resume.lengthened, []);
+  assert.equal(saves.length, 1, "saved as before");
 });
 
 done();

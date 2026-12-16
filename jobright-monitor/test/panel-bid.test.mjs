@@ -60,6 +60,9 @@ const seed = {
       need(20, "question", 'no answer for "Do you hold an active security clearance?"', {
         questions: [{ question: "Do you hold an active security clearance?", kind: "radio", options: ["Yes", "No"] }]
       }),
+      need(22, "question", '"Tell us about yourself in a short video" asks for a video: record it in the tab, then press Continue', {
+        questions: [{ question: "Tell us about yourself in a short video", kind: "file", options: [] }]
+      }),
       need(21, "email", "apply by email to jobs@firm21.example", {
         email: { to: "jobs@firm21.example", subject: "Application: Engineer 21 — Firm 21", body: "Dear team, I would like to apply." },
         files: [
@@ -145,7 +148,7 @@ try {
   await test("9.4 a question is answered in the pane, stored on the profile, and the job goes on", async () => {
     const r = await panel.run(async () => {
       const { $, until, pick, text } = window.h;
-      const li = [...$("needsList").children].find((x) => x.dataset.kind === "question");
+      const li = [...$("needsList").children].find((x) => x.dataset.id === "a20");
       const select = li.querySelector("select.apply-answer");
       const options = [...select.options].map((o) => o.textContent);
       const remember = li.querySelector(".apply-remember").checked;
@@ -166,6 +169,20 @@ try {
     assert.match(r.stored, /Q: Do you hold an active security clearance\?\nA: No/);
     assert.match(r.stored, /Q: How did you hear about us\?\nA: Job board/, "the earlier answers stay");
     assert.deepEqual(Object.values(r.personAnswer), [{ question: "Do you hold an active security clearance?", answer: "No" }]);
+  });
+
+  await test("9.3 a video question under Needs you is recorded in the tab, not typed in the pane", async () => {
+    const r = await panel.run(async () => {
+      const li = [...window.h.$("needsList").children].find((x) => x.dataset.id === "a22");
+      return {
+        inputs: li.querySelectorAll(".apply-answer").length,
+        question: li.querySelector(".apply-question").textContent,
+        buttons: [...li.querySelectorAll("button")].map((b) => b.textContent)
+      };
+    });
+    assert.equal(r.inputs, 0, "no box to type a video into");
+    assert.equal(r.question, "Tell us about yourself in a short video — in the tab");
+    assert.deepEqual(r.buttons, ["Open tab", "Continue", "Mark applied", "Dismiss"]);
   });
 
   await test("11.7 waiting for approval, the queue, the held record and the receipts", async () => {

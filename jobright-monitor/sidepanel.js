@@ -233,6 +233,14 @@ function addDetail(key, detail) {
     return;
   }
 
+  // Country only: remote, but remote inside somewhere else. Says the place it
+  // read and where it read it, so a wrong call can be spotted the same way.
+  if (detail.notCountry) {
+    li.classList.add("dropped");
+    li.appendChild(tag("job-note", notCountryNote(detail.notCountry)));
+    return;
+  }
+
   // The POST outcome is the thing you actually need to see at a glance, so it
   // sits on the row rather than inside the collapsed block.
   // Generation runs before the save, so its outcome is reported first.
@@ -351,6 +359,30 @@ function notRemoteNote({ workplace, via, text } = {}) {
   return `Not remote · ${kind}${where}${quote} · skipped`;
 }
 
+// "Not Romania · Germany per the location — “Berlin, Germany” · skipped".
+// The place is named rather than the country it stands for, so a city read as
+// the wrong country is visible at a glance.
+const COUNTRY_SOURCES = {
+  location: "the location",
+  title: "the title",
+  description: "the description"
+};
+
+function notCountryNote({ country, place, via, text, strict } = {}) {
+  const said = String(text || "").replace(/\s+/g, " ").trim();
+  const named = String(place || "").trim();
+  const quote =
+    said && said.toLowerCase() !== named.toLowerCase()
+      ? ` — “${said.length > 80 ? `${said.slice(0, 79)}…` : said}”`
+      : "";
+  const where = COUNTRY_SOURCES[via] ? ` per ${COUNTRY_SOURCES[via]}` : "";
+  const shown = named ? named.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "another country";
+  // Strict is the setting that drops a Europe-wide job, so the row says so:
+  // otherwise "Not Romania · Europe" reads like a mistake.
+  const why = strict && named && !/^[A-Z]/.test(named) ? ", not the country itself" : "";
+  return `Not ${country || "your country"} · ${shown}${where}${quote}${why} · skipped`;
+}
+
 function tag(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -403,7 +435,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     queueEl.classList.toggle("warn", Boolean(s.collectorDown));
     const tally =
       `${s.visited} read · ${s.generated} written · ${s.saved} saved · ${s.skipped} filtered out` +
-      ` · ${s.notRemote || 0} not remote`;
+      ` · ${s.notRemote || 0} not remote · ${s.notCountry || 0} elsewhere`;
     // New cards wait for the collector rather than going through unchecked,
     // so this says why the list has stopped growing.
     queueEl.textContent = s.collectorDown
@@ -752,10 +784,10 @@ const APPLY_TEXT_FIELDS = [
   "apRelocation", "apWorkMode", "apLanguages",
   "apGender", "apEthnicity", "apVeteran", "apDisability", "storedAnswers"
 ];
-const PROFILE_CHECK_FIELDS = ["generatedAnswers", "attestation", "consentMarketing", "consentTalentPool"];
-const CHECK_DEFAULTS = { generatedAnswers: true, attestation: false, consentMarketing: false, consentTalentPool: false };
+const PROFILE_CHECK_FIELDS = ["generatedAnswers", "attestation", "consentMarketing", "consentTalentPool", "strictCountry"];
+const CHECK_DEFAULTS = { generatedAnswers: true, attestation: false, consentMarketing: false, consentTalentPool: false, strictCountry: false };
 const PROFILE_TEXT_FIELDS = [
-  "apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant", ...QUALITY_FIELDS, ...APPLY_TEXT_FIELDS
+  "apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "onlyCountry", "applicant", ...QUALITY_FIELDS, ...APPLY_TEXT_FIELDS
 ];
 const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, ...PROFILE_CHECK_FIELDS, "model", "resumeStyle", "region"];
 // Kept with the profile but not shown in the form: a Load sets them and a
@@ -802,10 +834,20 @@ function readForm() {
   return { ...carried, ...out };
 }
 
-// What the quality gate said about a resume: held with its reasons, written
-// twice to fix them, or — in a run you started — the rules it broke.
+// What the quality gate said about a resume: the short bullets lengthened
+// before it was checked again, then held with its reasons, written twice to
+// fix them, or — in a run you started — the rules it broke.
 function appendQualityNotes(parent, resume) {
   if (!resume?.ok) return;
+  const done = resume.lengthened?.length || 0;
+  const left = resume.notLengthened || [];
+  const why = left.map((k) => `${k.name} (${k.why})`).join("; ");
+  if (done) {
+    const s = done === 1 ? "" : "s";
+    parent.appendChild(tag("job-note", `Lengthened ${done} short bullet${s}${left.length ? ` · ${left.length} kept as written: ${why}` : ""}`));
+  } else if (left.length) {
+    parent.appendChild(tag("job-note warn", `Not lengthened: ${why}`));
+  }
   if (resume.hold?.length) {
     parent.appendChild(tag("job-note warn", `Held for review: ${resume.hold.join("; ")}`));
   } else if (resume.regenerated?.length) {
@@ -1473,6 +1515,7 @@ const COUNT_LABELS = [
   ["accepted", "new"],
   ["duplicates", "already applied"],
   ["notRemote", "not remote"],
+  ["notCountry", "in another country"],
   ["generated", "written"],
   ["regenerated", "written again"],
   ["saved", "saved"],
@@ -2162,6 +2205,13 @@ function needItem(job) {
   if (kind === "question") {
     (job.need.questions || []).forEach((q, i) => {
       const id = `answer-${job.id}-${i}`;
+      // A file or a video is put in on the page itself, not typed here.
+      if (q.kind === "file") {
+        li.append(
+          el("div", { className: "apply-question" }, el("span", { className: "field-label", textContent: q.question }), el("span", { className: "in-tab", textContent: " — in the tab" }))
+        );
+        return;
+      }
       const input = q.options?.length
         ? el("select", { id }, el("option", { value: "", textContent: "Choose…" }), ...q.options.map((o) => el("option", { value: o, textContent: o })))
         : el("input", { id, type: "text", autocomplete: "off" });

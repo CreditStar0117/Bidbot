@@ -1,10 +1,11 @@
 // The site adapters on the pages saved from their sites
 // (test/fixtures/apply/<site>): Greenhouse and Lever (task 10.1), Ashby and
-// Workable (10.2). Each form read with its adapter, submit pressed once on the
-// saved form and the confirmation recognised, a closed posting recognised;
-// each adapter loaded on its hosts, and those sites starting automatic.
-// Ashby's and Workable's confirmations show only after a real application, so
-// those two pages are built from each site's own page code and words.
+// Workable (10.2), Teamtailor and Recruitee (10.3). Each form read with its
+// adapter, submit pressed once on the saved form and the confirmation
+// recognised, a closed posting recognised; each adapter loaded on its hosts,
+// and those sites starting automatic. Ashby's, Workable's and Recruitee's
+// confirmations show only after a real application, so those pages are built
+// from each site's own page code and words; Teamtailor's was not seen.
 //
 // The saved pages have no scripts, so their React and jQuery widgets do not
 // work here: filling them is checked on the live forms by test/live-ats.mjs,
@@ -32,7 +33,7 @@ page.on("Fetch.requestPaused", (p) => {
 });
 await page.cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
 
-const KIT = ["pagecheck.js", "content-apply-kit.js"];
+const KIT = ["pagecheck.js", "applylink.js", "content-apply-kit.js"];
 async function open(file, adapter) {
   await page.goto(`${SAVED}/${file}.html`);
   await page.injectIsolated(adapter ? [...KIT, adapter] : KIT);
@@ -250,7 +251,160 @@ try {
     assert.match(scan.situation.reason, /Workable went back to the job list/);
   });
 
-  await test("10.1 10.2 nothing was sent anywhere but the test server", () => {
+  // ---- Teamtailor ----------------------------------------------------------------
+
+  await test("10.3 Teamtailor: the saved form is read with its adapter; the \"Required\" said to screen readers is the \"*\" it stands beside", async () => {
+    const scan = await open("teamtailor/form", "apply-teamtailor.js");
+    assert.equal(scan.adapter, "teamtailor");
+    assert.equal(scan.situation, null);
+    const questions = scan.fields.map((f) => f.question);
+    assert.ok(!questions.some((q) => /required/i.test(q)), `no question says "Required": ${questions}`);
+    const remote = scan.fields.find((f) => /full remote work model/.test(f.question));
+    assert.deepEqual([remote?.question, remote?.kind, remote?.required, remote?.options], ["Are you open to working under a full remote work model?", "radio", true, ["Yes", "No"]]);
+    const consent = scan.fields.find((f) => f.kind === "checkbox");
+    assert.match(consent?.question || "", /^By submitting this application, I agree/);
+    assert.equal(consent.required, true);
+    assert.equal(scan.fields.find((f) => /Locations/.test(f.question))?.kind, "checkboxes");
+    assert.equal(scan.fields.find((f) => f.kind === "phone")?.widget, "intl-tel-input");
+    assert.deepEqual(scan.fields.filter((f) => f.kind === "file").map((f) => f.question), ["Upload resume", "Additional files"]);
+    assert.equal(scan.steps.submit?.text, "Submit application");
+  });
+
+  await test("10.3 Teamtailor: the saved form's text fields, a radio, a checkbox group, a number, the consent and the resume are filled and kept", async () => {
+    const scan = await open("teamtailor/form", "apply-teamtailor.js");
+    const byQ = (re) => scan.fields.find((f) => re.test(f.question));
+    const fills = [
+      { id: byQ(/^First name$/).id, value: "Anastasia" },
+      { id: byQ(/^Last name$/).id, value: "Popescu" },
+      { id: byQ(/^Email$/).id, value: "anastasia.p@mail.example" },
+      { id: byQ(/full remote work model/).id, value: "Yes" },
+      { id: byQ(/^Locations$/).id, value: ["Sofia - Bulgaria"] },
+      { id: byQ(/salary expectations/).id, value: "91000" },
+      { id: byQ(/^By submitting/).id, value: true },
+      { id: byQ(/^Upload resume$/).id, value: pdf("Anastasia_Popescu_Resume.pdf") }
+    ];
+    const r = await page.deliver({ type: "APPLY_FILL", fills });
+    assert.deepEqual(r.results.filter((x) => !x.kept), [], "every value kept");
+  });
+
+  await test("10.3 Teamtailor: submit is pressed once on the saved form", async () => {
+    await open("teamtailor/form", "apply-teamtailor.js");
+    await holdSubmits();
+    const step = await page.deliver({ type: "APPLY_STEP", which: "submit" });
+    assert.equal(step.pressed, true, step.error);
+    assert.equal(await page.run(() => window.__submits), 1, "the form was submitted once");
+  });
+
+  await test("10.3 Teamtailor: the posting's Apply leads to the form's own page, not the overlay", async () => {
+    const scan = await open("teamtailor/posting", "apply-teamtailor.js");
+    assert.equal(scan.hasForm, false);
+    const found = await page.deliver({ type: "FIND_APPLY" });
+    assert.deepEqual([found.kind, found.url], ["link", "https://windsorai.teamtailor.com/jobs/8436730-backend-engineer/applications/new"]);
+    await open("teamtailor/posting");
+    assert.equal((await page.deliver({ type: "FIND_APPLY" })).kind, "board", "without the adapter its button is pressed");
+  });
+
+  await test("10.3 Teamtailor: a closed posting and one that no longer exists read as closed", async () => {
+    const closed = await open("teamtailor/closed", "apply-teamtailor.js");
+    assert.equal(closed.situation?.kind, "closed");
+    assert.match(closed.situation.reason, /This position is no longer active/);
+    assert.equal((await open("teamtailor/gone")).situation, null, "the engine alone takes it for an ordinary page");
+    const gone = await open("teamtailor/gone", "apply-teamtailor.js");
+    assert.equal(gone.situation?.kind, "closed");
+    assert.match(gone.situation.reason, /no longer exists \(Teamtailor: "The page you were looking for doesn't exist\."\)/);
+  });
+
+  // ---- Recruitee -----------------------------------------------------------------
+
+  await test("10.3 Recruitee: the saved form is read with its adapter", async () => {
+    const scan = await open("recruitee/form", "apply-recruitee.js");
+    assert.equal(scan.adapter, "recruitee");
+    assert.equal(scan.situation, null);
+    assert.deepEqual(
+      scan.fields.slice(0, 3).map((f) => [f.question, f.kind, f.required]),
+      [
+        ["Full name", "text", true],
+        ["Email address", "email", true],
+        ["Phone number", "phone", true]
+      ]
+    );
+    assert.deepEqual(scan.fields.filter((f) => f.kind === "file").map((f) => [f.question, f.required]), [
+      ["Photo", false],
+      ["CV or resume", true],
+      ["Cover letter", false]
+    ]);
+    assert.equal(scan.fields.find((f) => /Salary/.test(f.question))?.kind, "number");
+    assert.equal(scan.steps.submit?.text, "Send");
+  });
+
+  await test("10.3 Recruitee: a question answered by video is one question, the person's; the recorder's own boxes are left alone", async () => {
+    const alone = await open("recruitee/form-video");
+    assert.ok(alone.fields.filter((f) => f.kind === "file").length > 2, "the engine alone takes the recorder's boxes for questions");
+    const scan = await open("recruitee/form-video", "apply-recruitee.js");
+    const files = scan.fields.filter((f) => f.kind === "file");
+    assert.deepEqual(files.map((f) => f.widget), [null, "video"], "the CV, then the video question");
+    assert.match(files[1].question, /^To help us get to know you better, share the following in a short video/);
+    assert.equal(files[1].required, true);
+    assert.equal(scan.fields.find((f) => f.kind === "radio")?.question, "Do you have experience working at an agency or for an external client?");
+  });
+
+  await test("10.3 Recruitee: the saved form's text fields and the CV are filled and kept", async () => {
+    const scan = await open("recruitee/form", "apply-recruitee.js");
+    const byQ = (re) => scan.fields.find((f) => re.test(f.question));
+    const fills = [
+      { id: byQ(/^Full name$/).id, value: "Anastasia Popescu" },
+      { id: byQ(/^Email address$/).id, value: "anastasia.p@mail.example" },
+      { id: byQ(/Visa sponsorship/).id, value: "No" },
+      { id: byQ(/Salary/).id, value: "91000" },
+      { id: byQ(/^CV or resume$/).id, value: pdf("Anastasia_Popescu_Resume.pdf") }
+    ];
+    const r = await page.deliver({ type: "APPLY_FILL", fills });
+    assert.deepEqual(r.results.filter((x) => !x.kept), [], "every value kept");
+  });
+
+  await test("10.3 Recruitee: submit is pressed once on the saved form, and the success tab is recognised whatever its words", async () => {
+    await open("recruitee/form", "apply-recruitee.js");
+    await holdSubmits();
+    const step = await page.deliver({ type: "APPLY_STEP", which: "submit" });
+    assert.equal(step.pressed, true, step.error);
+    assert.equal(await page.run(() => window.__submits), 1, "the form was submitted once");
+    await open("recruitee/confirmation");
+    assert.match((await page.deliver({ type: "APPLY_CHECK" })).confirmation || "", /application has been successfully submitted/i, "Recruitee's own words, read by the engine");
+    await open("recruitee/confirmation", "apply-recruitee.js");
+    await page.run(() => {
+      const tab = document.querySelector('[id$="-content-offer-application-success"]');
+      tab.querySelector("h1, h2, h3").textContent = "Grazie!";
+      tab.querySelector("p").textContent = "We will be in touch.";
+    });
+    const check = await page.deliver({ type: "APPLY_CHECK" });
+    assert.match(check.confirmation || "", /^Grazie! We will be in touch/, "the employer's own words, in Recruitee's success tab");
+    assert.equal(check.situation, null);
+  });
+
+  await test("10.3 Recruitee: an application already on file is turned away, and its thanks are no confirmation", async () => {
+    for (const adapter of [undefined, "apply-recruitee.js"]) {
+      const scan = await open("recruitee/applied-before", adapter);
+      assert.equal(scan.situation?.kind, "already-applied", adapter || "the engine alone");
+      assert.equal(scan.confirmation, null, `${adapter || "the engine alone"}: "Thank you for your interest" here is not a confirmation`);
+    }
+    assert.match((await open("recruitee/applied-before", "apply-recruitee.js")).situation.reason, /^You've already applied for this job$/);
+  });
+
+  await test("10.3 Recruitee: the posting's hidden form is not the form; its Apply leads to the form's own page", async () => {
+    const scan = await open("recruitee/posting", "apply-recruitee.js");
+    assert.equal(scan.hasForm, false, "the form in the hidden tab is not the page's form");
+    assert.equal(scan.fields.length, 0);
+    const found = await page.deliver({ type: "FIND_APPLY" });
+    assert.deepEqual([found.kind, found.url], ["link", "https://miaplatform.recruitee.com/o/software-engineer-4/c/new"]);
+  });
+
+  await test("10.3 Recruitee: a posting that is gone (\"We couldn't find this job\") reads as closed", async () => {
+    const scan = await open("recruitee/closed");
+    assert.equal(scan.situation?.kind, "closed");
+    assert.match(scan.situation.reason, /We couldn.t find this job/);
+  });
+
+  await test("10.1 10.2 10.3 nothing was sent anywhere but the test server", () => {
     assert.deepEqual(outside.filter((r) => !/^GET /.test(r)), [], "no form or upload left the machine");
   });
 } finally {
@@ -259,30 +413,44 @@ try {
 
 // ---- where the adapters load, and what they change ------------------------------------
 
-await test("10.1 10.2 each adapter is loaded on its hosts after the kit, and the worker injects it", () => {
+await test("10.1 10.2 10.3 each adapter is loaded on its hosts after the kit, and the worker injects it", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
   for (const a of Applying.ADAPTERS) {
     assert.ok(fs.existsSync(path.join(EXT, a.file)), `${a.file} exists`);
     for (const host of a.hosts) {
-      const entry = manifest.content_scripts.find((c) => c.matches.includes(`https://${host}/*`));
+      // A site on its own host, or on each company's subdomain of it.
+      const match = [`https://${host}/*`, `https://*.${host}/*`].find((m) => manifest.content_scripts.some((c) => c.matches.includes(m)));
+      const entry = manifest.content_scripts.find((c) => c.matches.includes(match));
       assert.ok(entry, `a content script runs on ${host}`);
-      assert.deepEqual(entry.js, ["pagecheck.js", "content-apply-kit.js", a.file], `${host}: the kit, then ${a.file}`);
+      assert.deepEqual(entry.js, ["pagecheck.js", "applylink.js", "content-apply-kit.js", a.file], `${host}: the Apply finder and the kit, then ${a.file}`);
       assert.equal(entry.all_frames, true, `${host}: embedded forms too`);
-      assert.ok(manifest.host_permissions.includes(`https://${host}/*`), `${host} may be read`);
+      assert.ok(manifest.host_permissions.includes(match), `${host} may be read`);
       assert.equal(Applying.adapterFor(host)?.file, a.file);
     }
   }
 });
 
-await test("10.1 10.2 Greenhouse, Lever, Ashby and Workable start automatic; SmartRecruiters and an employer's own form stay supervised", () => {
+await test("10.1 10.2 10.3 Greenhouse, Lever, Ashby, Workable, Teamtailor and Recruitee start automatic; SmartRecruiters and an employer's own form stay supervised", () => {
   const mode = (host) => Applying.siteMode({ host, adapter: Applying.adapterFor(host)?.name || null, sites: {} });
-  for (const host of ["job-boards.greenhouse.io", "boards.greenhouse.io", "job-boards.eu.greenhouse.io", "jobs.lever.co", "jobs.eu.lever.co", "jobs.ashbyhq.com", "apply.workable.com"]) {
+  for (const host of [
+    "job-boards.greenhouse.io",
+    "boards.greenhouse.io",
+    "job-boards.eu.greenhouse.io",
+    "jobs.lever.co",
+    "jobs.eu.lever.co",
+    "jobs.ashbyhq.com",
+    "apply.workable.com",
+    "windsorai.teamtailor.com",
+    "miaplatform.recruitee.com"
+  ]) {
     assert.equal(mode(host), "automatic", host);
   }
   assert.equal(mode("jobs.smartrecruiters.com"), "supervised", "no adapter: its form has not been seen");
   assert.equal(mode("jobs.workable.com"), "supervised", "Workable's job search is not a form");
   assert.equal(mode("vistulo.com"), "supervised");
   assert.equal(mode("my.greenhouse.io"), "supervised", "Greenhouse's sign-in site is not a form");
+  assert.equal(mode("teamtailor.example"), "supervised", "only Teamtailor's own hosts");
+  assert.equal(mode("notrecruitee.com"), "supervised", "a host that only ends in the same letters is not Recruitee's");
   assert.equal(Applying.siteMode({ host: "jobs.lever.co", adapter: "lever", sites: { "jobs.lever.co": { mode: "supervised" } } }), "supervised", "the person's choice wins");
 });
 

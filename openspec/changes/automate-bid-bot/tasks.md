@@ -37,6 +37,7 @@ Phases follow design decision 17. Two guards keep a half-built phase from runnin
 - [x] 5.2 Gate check on parsed answers (roles/titles/dates, bullet counts, skill lines, words per bullet, banned words, headline, placeholders, fixed summary). Verify with canned answers in the harness: each rule fails its own case and passes a clean answer.
 - [x] 5.3 Unattended flow: regenerate once with the failures appended after the job description and master resume (prompt unchanged), then save with `hold: true` and reasons. Attended runs show warnings only. Verify: fail-then-pass saves unheld with one regeneration counted; fail-twice posts `hold` with reasons; a manual run warns and saves.
 - [x] 5.4 Backend: `/save-data` accepts `hold` and `holdReasons`; a held record is `pending` whatever the tab's Automatic setting; dashboard shows the reasons on pending rows. Verify with a request against a test database: held + Automatic → pending with reasons; no `hold` → unchanged behaviour.
+- [x] 5.5 Lengthen short bullets before the gate, in every run: the bullets under the minimum go to the model on their own, with their role; a rewrite is used only if it reaches the minimum, is not a run-on, keeps every figure and `<strong>` keyword, and adds no other markup, banned word or placeholder; what is still short gets one more request; any failure keeps the bullets as they were. Verify: short bullets lengthened in a Start run and a plan run (no regeneration); a rewrite dropping a keyword asked for again; a failed request keeps the answer and the row says why; the row says how many were lengthened.
 
 ## 6. History and notifications (phase 2)
 
@@ -164,6 +165,31 @@ Within a wave, 7.2's counts set the order.
   - Already-applied pages. Neither site's page code has an already-applied notice, so a second application is the site's own decision. Not seen.
   - A real submission, which none of these checks makes.
 - [ ] 10.3 Wave 2: Teamtailor, Recruitee, Personio, BambooHR, Breezy and JOIN.
+
+  Built: `apply-teamtailor.js` and `apply-recruitee.js`, loaded on each company's subdomain of `teamtailor.com` and `recruitee.com`. Both now start automatic.
+  - Teamtailor: the posting's Apply opens the form over the page; the locator goes to the form's own page (`/jobs/<id>/applications/new`) instead. A posting that no longer exists is recognised; a closed one ("This position is no longer active") the engine already knew.
+  - Recruitee: the form waits hidden in a tab of the posting, whose first Apply is a tab a click does not open; the locator goes to `/o/<job>/c/new`. The success tab, the already-applied tab and "We couldn't find this job" are recognised. A question answered by video (a Ziggeo recorder) is one question, the person's: the rest of the form is filled, the job goes to Needs you, and **Continue** carries on in the tab once it is recorded. The recorder's own file boxes are left alone.
+
+  Fixes that every site gets:
+  - the locator follows an ATS posting's own Apply, two hops at most (design decision 9), and `applylink.js` now runs on ATS pages too;
+  - a form hidden on the page is not taken for the form;
+  - a "Required" said to screen readers beside the "*" is read as the mark;
+  - a number box takes the number alone ("91000 EUR" → 91000, "60k" → 60000);
+  - a phone box that keeps its calling code in its own text takes the whole number;
+  - a page that says the person already applied is no confirmation, even where it thanks them, and said after submit it ends the job as already applied;
+  - a file the person has put in themselves counts as answered;
+  - "We couldn't find this job" reads as closed.
+
+  Verified:
+  - On the saved pages (`test/adapters.test.mjs`): each form is read with its adapter, text fields, choices and the resume are kept, submit is pressed once, the closed pages are recognised, and each posting's Apply leads to the form's own page. Recruitee's success and already-applied pages are built from its own page, which holds both tabs hidden beside the form.
+  - On the live forms (`test/live-ats.mjs`), with nothing submitted or sent: every answered field is kept and the final check passes on Teamtailor's form (Windsor AI) and Recruitee's (Mia-Platform). On Make's Recruitee form every field but the video question is kept, and the video question is left to the person.
+  - In the worker (`test/applying.test.mjs`): a video question goes to Needs you and Continue carries on once it is recorded; a submission turned away as already applied ends as already applied.
+
+  Still open:
+  - Personio, BambooHR, Breezy and JOIN: no adapter yet; they stay supervised.
+  - Teamtailor's confirmation was not seen: its page code does not hold it, and nothing is sent to see it. The engine's general reading of a confirmation applies. Its resume upload asks Teamtailor for an upload slot first (a POST), which the live check does not send, so the upload itself was not seen to finish.
+  - Teamtailor's already-applied page. Not seen.
+  - A real submission, which none of these checks makes.
 - [ ] 10.4 Wave 3: board-native apply on eJobs, BestJobs, Hipo, DevJob.ro and Dice, and on Jobright and Himalayas where they have their own flow, including each one's sign-in detection.
 - [ ] 10.5 Wave 4: Workday, iCIMS, Oracle/Taleo and SuccessFactors. The person signs in once, the session is reused, and Workday's multi-step forms are walked. Also verify on a fixture tenant: after the sign-in page turns into the form, the job continues without a second Needs-you entry.
 - [x] 10.6 The engine alone on a host with no adapter. Verify on two fixture forms from sites without an adapter: filled, waiting for Approve, never submitted on its own.

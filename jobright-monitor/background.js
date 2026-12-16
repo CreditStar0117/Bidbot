@@ -7,6 +7,11 @@
 // here read. See the "Remote only" section below.
 import "./workplace.js";
 
+// Country only. Defines globalThis.BidbotCountry: whether a remote job is open
+// to someone living in the profile's country. Read only here, from the card's
+// location and the posting's own text. See the "Country only" section below.
+import "./country.js";
+
 // Bid plans, their schedule and title routing: the rules, kept free of
 // chrome.* so the tests run the same file. See "Bid plans" below.
 import * as Auto from "./automation.js";
@@ -470,6 +475,21 @@ const PROFILE_DEFAULTS = {
   // Blank leaves it off every tab there rather than guessing.
   countryName: "",
 
+  // Bid only on jobs open to someone living in this country, by name
+  // ("Romania"). A board's remote search returns remote-inside-Germany roles
+  // beside remote-across-Europe ones; this drops the first kind before its
+  // link is opened. A job that says Europe, the EU or anywhere is kept, and
+  // so is one that names no place at all. Blank bids on every country, which
+  // is what every profile did before this setting existed. See country.js.
+  onlyCountry: "",
+
+  // How much of a region counts as that country. Off, a posting open to
+  // Europe, the EU or anywhere is kept, since someone in the country can
+  // take it — which is how most European remote roles are posted. On, the
+  // posting has to name the country itself, and a Europe-wide one is dropped
+  // with the rest. A far narrower bid; see country.js.
+  strictCountry: false,
+
   // Who this profile applies as, and the key the duplicate check is scoped to.
   // A company this applicant has already applied to is never fetched again,
   // while a different applicant still sees it as new. Blank is matched against
@@ -598,6 +618,7 @@ const MAX_PROFILE_NAME = 60;
 const EU_TEMPLATE_BASE = {
   region: "EU",
   countryName: "Romania",
+  onlyCountry: "Romania",
   resumeStyle: "EU-1",
   masterResume: { file: "presets/eu-master-resume.txt" },
   fixedSummary: { file: "presets/eu-fixed-summary.txt" }
@@ -917,6 +938,7 @@ let visitedCount = 0;
 let savedCount = 0;
 let skippedCount = 0; // company already applied to or taken this run, so never fetched
 let notRemoteCount = 0; // hybrid or on-site, by its card or its posting — see "Remote only"
+let notCountryCount = 0; // anchored to another country — see "Country only"
 let generatedCount = 0;
 let feedTabId = null; // the recommendations tab, used as the detail tabs' opener
 
@@ -1106,6 +1128,58 @@ const postingVerdict = (job, detail) =>
 const notRemoteOf = (verdict) => ({ workplace: verdict.workplace, via: verdict.via, text: verdict.text });
 
 // ---------------------------------------------------------------------------
+// Country only
+//
+// Remote is not the same as remote from here. The same remote search returns
+// "Berlin, Germany · Remote" — remote inside Germany, for people already
+// living there — beside "Europe · Remote", which a candidate in Bucharest can
+// actually take. A profile with `onlyCountry` set keeps the second kind and
+// drops the first, checked in the same two places the remote rule is:
+//
+//   - its card, as it arrives: the place the board printed on it and the
+//     place its title sets off. Dropped before the collector is asked, so no
+//     link is opened and no generation is spent.
+//   - its posting, once read: sentences that bind where the holder must live
+//     ("you must be based in Germany"), and nothing else the description
+//     happens to mention.
+//
+// A job that names Europe, the EU, EMEA or anywhere is open to the country
+// and is kept. A job that names no place at all is kept too — the board's own
+// search is left to speak for it. See country.js for the rules.
+// ---------------------------------------------------------------------------
+
+const Country = globalThis.BidbotCountry;
+
+// The profile a job will be written with decides the country, so a plan whose
+// steps route to different profiles filters each step by its own.
+const countryOf = async (job) => {
+  const profile = await profileForJob(job);
+  return { country: String(profile?.onlyCountry || "").trim(), strict: Boolean(profile?.strictCountry) };
+};
+
+const cardCountry = async (job) =>
+  Country.verdict({ ...(await countryOf(job)), location: job.location, title: job.title });
+
+const postingCountry = async (job, detail) =>
+  Country.verdict({
+    ...(await countryOf(job)),
+    location: job.location,
+    title: job.title,
+    description: detail.descriptionText
+  });
+
+// What the panel shows for a job dropped for its country.
+const notCountryOf = (verdict) => ({
+  country: verdict.country,
+  strict: verdict.strict,
+  place: verdict.place,
+  matched: verdict.matched,
+  kind: verdict.kind,
+  via: verdict.via,
+  text: verdict.text
+});
+
+// ---------------------------------------------------------------------------
 // Stage one: the duplicate filter
 //
 // Every card the feed finds is a candidate. The collector is asked about it
@@ -1229,6 +1303,18 @@ async function drainChecks() {
         continue;
       }
 
+      // Remote, but remote inside another country. Asked here for the same
+      // reason: a job nobody in this country may hold must not hold its
+      // company against one they may.
+      const where = await cardCountry(job);
+      if (where.allowed === false) {
+        notCountryCount++;
+        await note(job, "notCountry");
+        console.log(`[jobright] not ${where.country} (${where.via} "${where.text}"): ${job.title} — ${job.company || "?"}`);
+        queueStatus();
+        continue;
+      }
+
       // This company is already spoken for in this run. Asked first, because
       // it holds with saving off and with the collector down.
       const claim = await claimOf(job);
@@ -1342,6 +1428,7 @@ function queueStatus(extra = {}) {
       saved: savedCount,
       skipped: skippedCount,
       notRemote: notRemoteCount,
+      notCountry: notCountryCount,
       accepted: acceptedCount,
       checking: checkQueue.length,
       collectorDown,
@@ -1591,9 +1678,21 @@ async function drain() {
         }
       }
 
+      // Country only, once more on the posting. A card that said Europe and a
+      // description that says the holder must live in Germany is reported the
+      // same way: no resume is written and nothing is sent.
+      if (detail.ok && !detail.isLinkedIn && !detail.notRemote) {
+        const where = await postingCountry(job, detail);
+        if (where.allowed === false) {
+          detail.notCountry = notCountryOf(where);
+          notCountryCount++;
+          await note(job, "notCountry");
+        }
+      }
+
       // Only non-LinkedIn jobs are saved — a LinkedIn origin ends the pass at
       // the closed tab, with nothing read and nothing sent.
-      if (saveEnabled && detail.ok && !detail.isLinkedIn && !detail.notRemote) {
+      if (saveEnabled && detail.ok && !detail.isLinkedIn && !detail.notRemote && !detail.notCountry) {
         queueStatus({ current: `${job.title} — writing resume` });
         const profile = await profileForJob(job);
         const cap = profile && (await capFor(profile));
@@ -2690,28 +2789,52 @@ async function generateResume(profile, detail, signal, { corrections = null } = 
     // page, the panel and the PDF all show the same text.
     const fixedSummary = String(profile.fixedSummary || "").trim();
     if (fixedSummary) parsed.SUMMARY = fixedSummary;
+    const rules = Quality.parseRules(profile).rules;
 
-    const { html, warnings } = buildResumeHtml(template, parsed);
-    if (!parsed.coverletter) warnings.push("no coverletter in the answer");
+    // Built, then held to the quality gate: the profile's rules,
+    // placeholders, the fixed summary. What is done about a failure is the
+    // caller's to decide.
+    const assemble = (answer) => {
+      const { html, warnings } = buildResumeHtml(template, answer);
+      if (!answer.coverletter) warnings.push("no coverletter in the answer");
+      const gate = Quality.checkAnswer(answer, rules, {
+        fixedSummary,
+        summaryPlaced: !fixedSummary || html.includes(richText(fixedSummary)),
+        coverletter: answer.coverletter
+      });
+      return { html, warnings, gate };
+    };
 
-    // The quality gate: the profile's rules, placeholders, the fixed summary.
-    // What is done about a failure is the caller's to decide.
-    const gate = Quality.checkAnswer(parsed, Quality.parseRules(profile).rules, {
-      fixedSummary,
-      summaryPlaced: !fixedSummary || html.includes(richText(fixedSummary)),
-      coverletter: parsed.coverletter
-    });
+    let built = assemble(parsed);
+
+    // Bullets under the fewest words go back on their own to be lengthened,
+    // and the resume is built and checked again with the rewrites that pass.
+    // `raw` stays the model's answer as it came.
+    let total = usage;
+    let lengthening = null;
+    if (Quality.shortBullets(parsed, rules).length) {
+      const fix = await lengthenShortBullets(profile, parsed, rules, signal);
+      total = sumUsage(total, fix.usage);
+      if (fix.stopped) return { ok: false, stopped: true, error: STOPPED, usage: total };
+      if (fix.lengthened.length) {
+        parsed = fix.parsed;
+        built = assemble(parsed);
+      }
+      if (fix.error) built.warnings.push(`short bullets not lengthened: ${fix.error}`);
+      lengthening = { lengthened: fix.lengthened, kept: fix.kept };
+    }
 
     return {
       ok: true,
-      html,
+      html: built.html,
       coverletter: parsed.coverletter,
       data: parsed,
       raw: text,
-      warnings,
+      warnings: built.warnings,
       model: data?.model || profile.model,
-      usage,
-      gate
+      usage: total,
+      gate: built.gate,
+      ...(lengthening ? { lengthened: lengthening.lengthened, notLengthened: lengthening.kept } : {})
     };
   } catch (err) {
     if (signal?.aborted) return { ok: false, stopped: true, error: STOPPED };
@@ -2726,6 +2849,81 @@ async function generateResume(profile, detail, signal, { corrections = null } = 
       transient: timedOut || isNetworkError(err)
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Lengthening short bullets (see quality.js)
+//
+// One small request with only the short bullets, each beside its role; what
+// is still short after it — a rewrite that fell short or failed its check —
+// gets one more. Any failure keeps the bullets as they were: the gate then
+// lists them, as it did before. Stop ends it like the answer it belongs to.
+// ---------------------------------------------------------------------------
+
+const LENGTHEN_TIMEOUT_MS = 90000;
+const LENGTHEN_ROUNDS = 2;
+
+// Two answers' usage as one, for the day's and the run's token counts.
+function sumUsage(a, b) {
+  if (!b) return a;
+  if (!a) return b;
+  const t = (u, k) => Number(u?.[k]) || 0;
+  return {
+    prompt_tokens: t(a, "prompt_tokens") + t(b, "prompt_tokens"),
+    completion_tokens: t(a, "completion_tokens") + t(b, "completion_tokens"),
+    total_tokens: t(a, "total_tokens") + t(b, "total_tokens")
+  };
+}
+
+async function lengthenShortBullets(profile, parsed, rules, signal) {
+  let current = parsed;
+  let usage = null;
+  const lengthened = [];
+  let kept = [];
+  for (let round = 1; round <= LENGTHEN_ROUNDS; round++) {
+    const items = Quality.shortBullets(current, rules);
+    if (!items.length) break;
+    const messages = Quality.lengthenMessages(items, rules);
+    console.log(`[jobright] → OpenAI lengthen · ${profile.model} · ${items.length} short bullet(s)`, { model: profile.model, messages });
+
+    const timeout = AbortSignal.timeout(LENGTHEN_TIMEOUT_MS);
+    const abort = signal ? AbortSignal.any([timeout, signal]) : timeout;
+    let text;
+    try {
+      const res = await fetch(OPENAI_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${profile.apiKey}` },
+        body: JSON.stringify({ model: profile.model, messages }),
+        signal: abort
+      });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+      usage = sumUsage(usage, data?.usage ?? null);
+      if (!res.ok) return { parsed: current, lengthened, kept, usage, error: `HTTP ${res.status} — ${data?.error?.message || res.statusText}` };
+      text = String(data?.choices?.[0]?.message?.content || "").trim();
+    } catch (err) {
+      if (signal?.aborted) return { stopped: true, usage };
+      const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
+      return { parsed: current, lengthened, kept, usage, error: timedOut ? `no answer in ${LENGTHEN_TIMEOUT_MS / 1000}s` : err?.message || String(err) };
+    }
+    console.log("[jobright] ← OpenAI lengthen answer:\n" + (text || "(empty)"));
+    if (!text) return { parsed: current, lengthened, kept, usage, error: "the answer came back empty" };
+
+    let applied;
+    try {
+      applied = Quality.applyLengthened(current, items, text, rules);
+    } catch (err) {
+      return { parsed: current, lengthened, kept, usage, error: err.message };
+    }
+    current = applied.parsed;
+    lengthened.push(...applied.lengthened);
+    kept = applied.kept;
+  }
+  return { parsed: current, lengthened, kept, usage };
 }
 
 // fetch() rejects with a bare TypeError when no response arrives at all —
@@ -4282,6 +4480,7 @@ async function handle(msg) {
       savedCount = 0;
       skippedCount = 0;
       notRemoteCount = 0;
+      notCountryCount = 0;
       generatedCount = 0;
       await clearJobs();
 

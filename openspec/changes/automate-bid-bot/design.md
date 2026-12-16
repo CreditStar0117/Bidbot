@@ -140,10 +140,10 @@ The queue and states live in `chrome.storage.local`, not session storage, so the
 The job's posting URL is opened in the application tab, and a **locator** works out where the form is:
 
 1. **Board-native apply.** Each board's existing content script learns one more thing: where its Apply control is, and whether it applies on the board, links out, or shows an email. For example: eJobs and BestJobs apply on the board behind a sign-in; Hipo and DevJob.ro often link to the employer; RemJobs, FirstEngineer, Himalayas, Built In and Jobgether link out; Greenhouse is already the ATS.
-2. **Links out.** The locator follows the Apply link, including one that opens a new tab (`tabs.onCreated` with `openerTabId`, adopted as the application tab) and chains of redirects. It stops at the first page whose host has an adapter, or that holds a form with a file input or with a name and an email field.
+2. **Links out.** The locator follows the Apply link, including one that opens a new tab (`tabs.onCreated` with `openerTabId`, adopted as the application tab) and chains of redirects. It stops at the first page that holds a form with a file input or with a name and an email field. A board's link often leads to the ATS's own posting, whose Apply then opens the form (Lever's `/apply`, Ashby's `/application`, Teamtailor's form page, Recruitee's `/c/new`). That Apply is followed too, so the form may be two hops from the posting. Where a posting's Apply is a tab or an overlay that a click does not open, the site's adapter names the form's own page. A form hidden on the page (Recruitee's, in a closed tab) is not taken for the form.
 3. **Embedded forms.** Greenhouse, Lever and Workable forms are often embedded in an employer's careers page through an iframe. The application content scripts run in all frames, and the engine works in the frame that holds the form.
 4. **Apply by email.** A posting with only an email address (a `mailto:` link, or an address next to words such as "send your CV" or "trimite CV-ul") goes to Needs you. It carries the address, a subject and message drafted from the cover letter, and the record's files to download. BidBot does not send email.
-5. **Nothing found** after the posting and one hop: Needs you, "no application form found".
+5. **Nothing found** after the posting and at most two hops: Needs you, "no application form found".
 
 Sites whose apply runs through LinkedIn or Indeed are never followed.
 
@@ -250,7 +250,8 @@ Any failure sends the job to Needs you with every failed check.
 | File type or size not possible | `accept` names neither PDF nor Word, or the size limit is below the file | Needs you |
 | Cover letter as text | textarea whose question is a cover letter or motivation | paste the record's cover letter text |
 | Assessment, test, video | adapter marker, links to known test platforms | Needs you "assessment" |
-| Already applied | site's message | mark applied (by the person), no submit |
+| Video answer to a form question | adapter marker (Recruitee's recorder), or a file box that takes only video | the rest of the form is filled; Needs you naming the question. The person records it in the tab; **Continue** carries on there |
+| Already applied | site's message | mark applied (by the person), no submit. Said after submit was pressed (Recruitee turns a second application away), it ends the job as already applied, never as a confirmation |
 | Posting closed or gone | 404, "no longer accepting", redirect to a job list | record closed; `apply_status = cancelled` with reason "closed" |
 | Apply by email | decision 9 | Needs you with the drafted email and files |
 | LinkedIn / Indeed apply | host | Needs you "excluded site" |
