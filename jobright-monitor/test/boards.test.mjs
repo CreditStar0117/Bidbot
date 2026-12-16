@@ -282,5 +282,169 @@ await test("Working Nomads: no country asks the index for every place", async ()
   assert.equal(body.query.bool.filter, undefined, JSON.stringify(body.query.bool));
 });
 
+await test("Working Nomads: a US profile asks for the USA, its halves, North America and anywhere", async () => {
+  const page = await browser.newPage("/test/fixtures/boards/workremotely-romania.html");
+  await page.inject(...WN_SCRIPTS);
+  await serveSearch(page, "/test/fixtures/boards/workingnomads-search.json");
+  await page.deliver({
+    type: "START_STREAM",
+    options: { searchTitle: "Engineer", country: "", region: "US", autoScroll: false }
+  });
+  await until(async () => (await page.eval("window.__posts.length")) > 0, "the search", 15000);
+  const [body] = await page.eval("window.__posts");
+  const places = body.query.bool.filter[0].bool.should.map((c) => c.match_phrase.locations);
+  assert.deepEqual(places, ["USA", "USA - East", "USA - West", "Anywhere", "Worldwide", "North America"]);
+  // Every job it streams is filed under the profile's market.
+  await until(
+    async () => (await page.sent()).some((m) => m.type === "FEED_STATUS" && m.status?.harvestComplete),
+    "the harvest to finish",
+    15000
+  );
+  const jobs = (await page.sent()).filter((m) => m.type === "JOB_FOUND").map((m) => m.job);
+  assert.ok(jobs.length > 0);
+  assert.ok(jobs.every((j) => j.region === "US"), JSON.stringify(jobs.map((j) => j.region)));
+});
+
+// ---- CodeMind Jobs -----------------------------------------------------------
+//
+// Its lists are served as plain HTML at the address the app shows them at,
+// one per country: test/fixtures/boards/codemind-*.html are those pages, saved
+// and trimmed. Every list is the path "/", so the stand-in answers by the
+// `country` the adapter asks for.
+
+const CM_SCRIPTS = ["workplace.js", "pagecheck.js", "content-eu-kit.js", "content-codemind.js"];
+
+async function serveLists(page, byCountry) {
+  await page.eval(`
+    window.__realFetch = window.__realFetch || window.fetch.bind(window);
+    window.__fetchedFull = [];
+    const byCountry = ${JSON.stringify(byCountry)};
+    window.fetch = async (url) => {
+      const full = new URL(String(url), location.href);
+      window.__fetchedFull.push(full.pathname + full.search);
+      const file = full.pathname === "/" ? byCountry[full.searchParams.get("country") || ""] : null;
+      if (!file) return new Response("", { status: 404 });
+      const res = await window.__realFetch(file);
+      return new Response(await res.text(), { status: 200, headers: { "content-type": "text/html" } });
+    };
+    true
+  `);
+}
+
+async function codemind(options, byCountry) {
+  const page = await browser.newPage("/test/fixtures/boards/codemind-romania.html");
+  await page.eval("window.__realFetch = window.fetch.bind(window); true");
+  await page.inject(...CM_SCRIPTS);
+  await serveLists(page, byCountry);
+  const started = await page.deliver({ type: "START_STREAM", options });
+  assert.equal(started?.ok, true, "the adapter should start");
+  await until(
+    async () => (await page.sent()).some((m) => m.type === "FEED_STATUS" && m.status?.harvestComplete),
+    "the harvest to finish",
+    15000
+  );
+  return {
+    jobs: (await page.sent()).filter((m) => m.type === "JOB_FOUND").map((m) => m.job),
+    asked: await page.eval("window.__fetchedFull")
+  };
+}
+
+const CM = (name) => `/test/fixtures/boards/codemind-${name}.html`;
+
+await test("CodeMind Jobs: a country's list is read, exclusive jobs left out, the country vouched for", async () => {
+  const { jobs, asked } = await codemind(
+    { searchTitle: "Java", country: "Romania", region: "EU", autoScroll: false },
+    { Romania: CM("romania"), "": CM("everywhere-java") }
+  );
+  // The country's list, and the unfiltered count it is checked against.
+  assert.deepEqual(asked, ["/?q=Java&workplace=remote&country=Romania", "/?q=Java&workplace=remote"]);
+  assert.deepEqual(
+    jobs.map((j) => j.title),
+    [
+      "Java Middle Developer",
+      "Java Engineer (Mid Level)",
+      "Senior Full Stack Engineer (React / Next.js & Python / Java)",
+      "Senior Java FS (React) Engineer (T7)"
+    ],
+    "the exclusive job has no employer to name, and is not streamed"
+  );
+  const [itransition, deciphex] = jobs;
+  assert.equal(itransition.company, "Itransition");
+  // "Remote · 6 countries" names none of them; the list names Romania.
+  assert.equal(itransition.location, "Romania");
+  // Its row says Ireland, and the site lists it under Romania too.
+  assert.equal(deciphex.company, "Deciphex");
+  assert.equal(deciphex.location, "Ireland, Romania");
+  assert.deepEqual(deciphex.workplace, ["Remote"]);
+  assert.match(deciphex.href, /^http:\/\/127\.0\.0\.1:\d+\/jobs\/java-engineer-mid-level-deciphex-6b0dbe089116455cddc3c929$/);
+  assert.equal(deciphex.source, "codemind");
+  assert.equal(deciphex.region, "EU");
+});
+
+await test("CodeMind Jobs: a country the site does not know reads Europe and vouches for nothing", async () => {
+  const { jobs, asked } = await codemind(
+    { searchTitle: "data engineer", country: "Atlantis", region: "EU", autoScroll: false },
+    // The site answers an unknown country with the unfiltered list.
+    { Atlantis: CM("everywhere"), "": CM("everywhere"), Europe: CM("europe") }
+  );
+  assert.deepEqual(asked, [
+    "/?q=data+engineer&workplace=remote&country=Atlantis",
+    "/?q=data+engineer&workplace=remote",
+    "/?q=data+engineer&workplace=remote&country=Europe"
+  ]);
+  assert.deepEqual(
+    jobs.map((j) => [j.company, j.location]),
+    [["Bayer", "Spain"], ["Jane", "Canada"], ["Zyte", "Croatia"]],
+    "each keeps only the place its row names, for the country rule to judge"
+  );
+});
+
+await test("CodeMind Jobs: a US profile reads the United States, then the jobs open anywhere", async () => {
+  const { jobs, asked } = await codemind(
+    { searchTitle: "data engineer", country: "", region: "US", autoScroll: true },
+    { "United States": CM("us"), Worldwide: CM("worldwide") }
+  );
+  assert.deepEqual(asked, [
+    "/?q=data+engineer&workplace=remote&country=United+States",
+    "/?q=data+engineer&workplace=remote&country=Worldwide"
+  ]);
+  assert.deepEqual(
+    jobs.map((j) => [j.company, j.location]),
+    [
+      ["UnitedHealth Group", "US, United States"],
+      ["CVS Health", "US, United States"],
+      ["GovCIO", "US, United States"],
+      ["Trust Wallet", "Anywhere, Worldwide"],
+      ["EULER", "Anywhere, Worldwide"]
+    ]
+  );
+  assert.ok(jobs.every((j) => j.region === "US"));
+});
+
+async function codemindDetail(fixture) {
+  const page = await browser.newPage(CM(fixture));
+  await page.inject(...CM_SCRIPTS);
+  return page.deliver({ type: "SCRAPE_DETAIL" });
+}
+
+await test("CodeMind Jobs: a posting's description is read from under its heading", async () => {
+  const detail = await codemindDetail("posting");
+  assert.equal(detail.descriptionVia, "primary");
+  assert.equal(detail.staleDetailClass, false);
+  assert.ok(detail.descriptionText.startsWith("Work Environment"), detail.descriptionText.slice(0, 80));
+  assert.ok(detail.descriptionText.length > 3000, String(detail.descriptionText.length));
+  assert.ok(!detail.descriptionText.includes("Similar jobs"));
+});
+
+await test("CodeMind Jobs: a two-line posting gets the board's summary before it, never another job's text", async () => {
+  const detail = await codemindDetail("posting-short");
+  assert.equal(detail.descriptionVia, "primary");
+  assert.ok(detail.descriptionText.startsWith("Develop high-quality software systems"), detail.descriptionText.slice(0, 80));
+  assert.match(detail.descriptionText, /Required skills\s*Java/);
+  assert.ok(detail.descriptionText.includes("We are looking for experienced developers"));
+  assert.ok(!detail.descriptionText.includes("Itransition provides"), "the company card is not the posting");
+  assert.ok(!detail.descriptionText.includes("Ruby on Rails"), "the similar jobs are not the posting");
+});
+
 await browser.close();
 done();

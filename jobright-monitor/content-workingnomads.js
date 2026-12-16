@@ -1,4 +1,5 @@
-// Working Nomads (workingnomads.com), remote jobs worldwide. Loaded after
+// Working Nomads (workingnomads.com), remote jobs worldwide — over half of
+// them open to the USA — so it serves both markets. Loaded after
 // content-eu-kit.js, which does the streaming, limits, title match and
 // description reading.
 //
@@ -38,9 +39,22 @@
   // index runs out.
   const PAGE_SIZE = 50;
 
-  // The lists a job carries when it is open beyond one country. A board that
-  // says "Anywhere" is open to everyone, "Europe" to a European.
-  const WIDE = ["Anywhere", "Worldwide", "Europe", "EMEA", "European Union", "EU"];
+  // The lists a job carries when it is open beyond one country, per market. A
+  // board that says "Anywhere" is open to everyone, "Europe" to a European,
+  // "North America" to an American.
+  const WIDE = {
+    EU: ["Anywhere", "Worldwide", "Europe", "EMEA", "European Union", "EU"],
+    US: ["Anywhere", "Worldwide", "North America"]
+  };
+  // How the board writes a country where it differs from the profile's name
+  // for it. Each of the board's spellings is asked for: the USA also comes as
+  // its two halves.
+  const BOARD_NAMES = {
+    "United States": ["USA", "USA - East", "USA - West"],
+    "United Kingdom": ["UK"]
+  };
+  // A US profile that names no country is still after jobs held from the US.
+  const HOME = { US: "United States" };
 
   async function search(origin, body) {
     try {
@@ -77,9 +91,11 @@
   }
 
   // Jobs whose title is about this search and which this country can hold.
-  function query(search, country, from) {
-    const open = [...WIDE];
-    if (country && !open.includes(country)) open.unshift(country);
+  // An EU profile with no country asks for every place, as before.
+  function query(search, country, region, from) {
+    const wide = WIDE[region] || WIDE.EU;
+    const home = country || HOME[region] || "";
+    const open = [...(BOARD_NAMES[home] || (home ? [home] : [])), ...wide].filter((p, i, all) => all.indexOf(p) === i);
     return {
       from,
       size: PAGE_SIZE,
@@ -88,7 +104,7 @@
           must: [{ match: { title: search } }],
           must_not: [{ term: { expired: true } }],
           // With no country set, nothing is required of the place.
-          ...(country
+          ...(home
             ? { filter: [{ bool: { should: open.map((p) => ({ match_phrase: { locations: p } })), minimum_should_match: 1 } }] }
             : {})
         }
@@ -107,7 +123,7 @@
     async *pages(ctx) {
       const origin = location.origin;
       for (let page = 0; page < ctx.maxPages && ctx.active(); page++) {
-        const hits = await search(origin, query(ctx.search, ctx.country, page * PAGE_SIZE));
+        const hits = await search(origin, query(ctx.search, ctx.country, ctx.region, page * PAGE_SIZE));
         if (!hits) return;
         yield workingnomadsCards(hits, origin);
         // A short page is the end of the results.

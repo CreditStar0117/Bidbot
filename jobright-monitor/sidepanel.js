@@ -68,15 +68,18 @@ const SOURCE_NAMES = {
   firstengineer: "FirstEngineer",
   workremotely: "Work Remotely",
   euremotejobs: "EU Remote Jobs",
-  workingnomads: "Working Nomads"
+  workingnomads: "Working Nomads",
+  codemind: "CodeMind Jobs"
 };
 const EU_SOURCES = new Set(["bestjobs", "devjob", "ejobs", "hipo", "remjobs", "firstengineer", "workremotely", "euremotejobs", "workingnomads"]);
 // Boards that serve both markets. Glassdoor lists jobs in every country, so
 // which ones a run sees is its search URL's business: the worker points it at
 // the profile's own country for an EU profile and at Remote for a US one.
-const DUAL_SOURCES = new Set(["glassdoor"]);
+// Working Nomads and CodeMind Jobs are read for the profile's country, or its
+// market's part of the world.
+const DUAL_SOURCES = new Set(["glassdoor", "workingnomads", "codemind"]);
 const SUPPORTED_SOURCES = new Set([
-  "jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse",
+  "jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse", "codemind",
   ...EU_SOURCES
 ]);
 const sourceRegion = (source) => (EU_SOURCES.has(source) ? "EU" : "US");
@@ -102,7 +105,8 @@ const SOURCE_OPENING = {
   firstengineer: "Opening the FirstEngineer search…",
   workremotely: "Opening the Work Remotely list for your country…",
   euremotejobs: "Opening the EU Remote Jobs search…",
-  workingnomads: "Opening the Working Nomads list…"
+  workingnomads: "Opening the Working Nomads list…",
+  codemind: "Opening the CodeMind Jobs search…"
 };
 const SOURCE_KEY = "jobSource";
 
@@ -117,7 +121,7 @@ try {
 // The boards other than Jobright search by a typed keyword; its recommend feed
 // is personalized and has no search term to type. Remembered the same way the
 // board choice is.
-const SEARCHABLE_SOURCES = new Set(["dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse", ...EU_SOURCES]);
+const SEARCHABLE_SOURCES = new Set(["dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse", "codemind", ...EU_SOURCES]);
 const SEARCH_TITLE_KEY = "searchTitle";
 
 let searchTitle = "";

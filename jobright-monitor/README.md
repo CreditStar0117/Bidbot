@@ -6,8 +6,9 @@ side panel docked to the right of the window — one card at a time, live.
 
 It reads US boards (Jobright, Dice, Glassdoor, Built In, Jobgether, Himalayas,
 Greenhouse) and EU boards (BestJobs, DevJob.ro, eJobs, Hipo, RemJobs,
-FirstEngineer, Work Remotely, EU Remote Jobs, Working Nomads). See
-[EU job boards](#eu-job-boards) for the EU side.
+FirstEngineer, Work Remotely, EU Remote Jobs). Glassdoor, Working Nomads and
+CodeMind Jobs serve both. See [EU job boards](#eu-job-boards) for the EU side
+and [Regions](#regions) for the boards of both.
 
 **Only remote jobs are fetched.** Hybrid and on-site jobs are dropped on every
 board — see [Remote only](#remote-only).
@@ -61,6 +62,7 @@ Every run fetches remote jobs only. Two layers make sure of it.
 | Work Remotely | every list on it is remote; each card's place is where it hires |
 | EU Remote Jobs | every job on it is remote; the search is filtered to your country's region |
 | Working Nomads | every job on it is remote; the query asks only for places your country can hold |
+| CodeMind Jobs | `workplace=remote` on its search |
 | Jobright, BestJobs, DevJob.ro | no filter to ask for — every card carries its work type instead |
 
 **2. Every job is checked against what the board says** (`workplace.js`,
@@ -375,7 +377,8 @@ boards, all searched by the job title typed under the picker:
 | FirstEngineer | its server-rendered result pages with `remote=remote`, 25 a page; each card's work tag is checked | `.desc`, else its `JobPosting` structured data |
 | Work Remotely | the list for your country (`/remote-jobs/romania`), then the field and skill facets that page itself lists and the search names — `data`, `python`, `engineering` and the rest. No country set reads the newest of everywhere | its `JobPosting` structured data, which carries the posting in full where the page shows the board's summary |
 | EU Remote Jobs | its search cut to your country's region (`/jobs/?search_keywords=…&search_region=romania`), then that region's own pages, 40 each, following `next` | `.single_job_listing`, else its `JobPosting` structured data |
-| Working Nomads | its own search index (`POST /jobsapi/_search`), 50 a page: the title, jobs not expired, and `locations` holding your country or a list it belongs to (Europe, the EU, anywhere) | read by the generic fallbacks (the posting renders in the browser) |
+| Working Nomads | its own search index (`POST /jobsapi/_search`), 50 a page: the title, jobs not expired, and `locations` holding your country or a list it belongs to (Europe, the EU, anywhere). A US profile asks for the USA (and `USA - East`, `USA - West`), North America and anywhere | read by the generic fallbacks (the posting renders in the browser) |
+| CodeMind Jobs | its search pages as the server sends them (`/?q=…&workplace=remote&country=…`), 10 a page, following `rel="next"`, up to 40 pages: your country's list, then EMEA, then Worldwide. See [CodeMind Jobs](#codemind-jobs) | the block under **Job description**; a posting of a line or two gets the board's **At a glance** summary before it |
 
 Every request is made from the board's own tab, one at a time with a pause, so
 it carries your session and passes the site's bot checks the way your own
@@ -400,12 +403,20 @@ opens, so a resume written for one market is never sent to the other. The
 panel says so under the picker as soon as the two disagree. A profile saved
 before regions existed is a US profile.
 
-**Glassdoor is the exception**: it lists jobs in every country, so it serves
-both. Which jobs a run sees is its search URL's business, and the worker
-picks that from the profile — the profile's own country for an EU profile
-(`/Job/romania-remote-data-engineer-jobs-SRCH_IL.0,7_IN203_…`), Glassdoor's
-Remote location for a US one. It shows under both groups in a plan's board
-picker and takes a saved profile of either market.
+**Glassdoor, Working Nomads and CodeMind Jobs are the exceptions**: they list
+jobs in every country, so they serve both. Which jobs a run sees is picked
+from the profile — for Glassdoor its search URL: the profile's own country
+for an EU profile (`/Job/romania-remote-data-engineer-jobs-SRCH_IL.0,7_IN203_…`),
+Glassdoor's Remote location for a US one. Working Nomads and CodeMind Jobs are
+told the profile's country and market, and their adapters ask for the
+country's jobs, or with no country set, the USA's for a US profile. Each of
+the three shows under both groups in a plan's board picker and takes a saved
+profile of either market; in the panel's picker the two newer ones say
+"(US & EU)".
+
+A plan step opens its board for the profile the step names, since every job
+of that step is written with it; a step routed by title, and the panel's
+Start, use the active profile.
 
 Glassdoor's country search needs that country's nation id, the number after
 `_IN` in one of its own search URLs. `GLASSDOOR_NATIONS` in `background.js`
@@ -415,8 +426,43 @@ country costs relevance rather than correctness.
 
 One thing a board of both markets cannot do is **route by title**: routing
 rules are kept per market, so there is no way to say which set a title should
-be read against. A Glassdoor step names a saved profile instead, and Save
-says so if it does not.
+be read against. A step on one of them names a saved profile instead, and
+Save says so if it does not.
+
+### CodeMind Jobs
+
+[CodeMind Jobs](https://jobs.codemind.site/) is a React app, but every list
+is also served as plain HTML at the address the app shows it at, and that is
+what `content-codemind.js` reads, from the board's own tab. A run reads:
+
+| Profile | Lists, in order |
+|---|---|
+| EU with a country | that country (`country=Romania`), then `EMEA`, then `Worldwide` |
+| EU with no country | `Europe`, then `EMEA`, then `Worldwide` |
+| US | `United States` (or the profile's country), then `Worldwide` |
+
+- **A country's list vouches for it.** The site files a job under every
+  country it is open to, more than its row shows: a job for "UK, Ireland or
+  Romania" reads "Remote Ireland". A job read from Romania's list carries
+  Romania in its location, or the country rule would drop it for the one
+  place its row names. EMEA and Worldwide vouch the same way, so the strict
+  setting drops them as it does any Europe-wide job. `Europe` vouches for
+  nothing: it is every European country's jobs, not the Europe-wide ones.
+- **A country the site does not know** (it spells some its own way, such as
+  "Czech Republic") comes back unfiltered rather than refused. With a country
+  set, a run compares that list's count with the unfiltered count first; when
+  they match, it reads `Europe` instead, vouching for nothing.
+- **Exclusive jobs are left out.** The site shows their employer and apply
+  link to members only, and with no company the duplicate rule has nothing to
+  hold the job against and the resume no employer to be written for.
+- **The description** is the block under the posting's **Job description**
+  heading. When the posting's own text is shorter than a description counts
+  as (200 characters), the board's **At a glance** summary and required
+  skills go before it. The block holding the most text is never used here:
+  around a posting, that is a list of other jobs.
+- **Applying** happens on the employer's site. Signed out, the posting's
+  **Apply now** (`/api/public/jobs/<id>/go`) leads back to the posting rather
+  than to the employer.
 
 ### Saved profiles and the EU templates
 
@@ -1315,6 +1361,7 @@ to `0` — it is the only place the threshold appears.
 | `content-workremotely.js` | Work Remotely: its country and facet lists, read from the board's own tab |
 | `content-euremotejobs.js` | EU Remote Jobs: its region-filtered search, then that region's pages |
 | `content-workingnomads.js` | Working Nomads: its own search index, queried for the title and the places your country can hold |
+| `content-codemind.js` | CodeMind Jobs: its search pages as the server sends them, for your country and then the lists open more widely; the description under its heading |
 | `country.js`     | Country only: the countries, the cities and the regions a job's place can name, and the rules the worker drops jobs anchored to another country by. Imported by `background.js`; never injected into a page |
 | `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
@@ -1324,7 +1371,7 @@ to `0` — it is the only place the threshold appears.
 | `content-jobgether.js` | The same for jobgether.com: cards, later pages by fetch, the offer page |
 | `content-himalayas.js` | The same for himalayas.app: jobs and descriptions from its search API |
 | `content-greenhouse.js` | Greenhouse company boards (`BOARDS`) read through the Job Board API |
-| `content-eu-kit.js` | Shared by every EU board: messages, limits, title match, paging loop, description fallbacks |
+| `content-eu-kit.js` | Shared by every EU board, and by Working Nomads and CodeMind Jobs: messages, limits, title match, paging loop, description fallbacks |
 | `content-bestjobs.js`, `content-devjob.js`, `content-ejobs.js`, `content-hipo.js`, `content-remjobs.js`, `content-firstengineer.js` | One EU board each: where its results and descriptions are |
 | `presets/eu-master-resume.txt` | The EU master resume, with `{{…}}` placeholders for contact details |
 | `presets/eu-fixed-summary.txt` | The summary every EU resume carries |
@@ -1340,7 +1387,7 @@ to `0` — it is the only place the threshold appears.
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
 | `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
 | `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js`, `apply-teamtailor.js`, `apply-recruitee.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups; where Teamtailor's and Recruitee's forms stand; Recruitee's video questions) |
-| `test/fixtures/boards/` | Pages saved from the EU boards' own lists, trimmed to the cards and the links an adapter reads. `test/boards.test.mjs` runs each adapter on them in a real browser |
+| `test/fixtures/boards/` | Pages saved from the boards' own lists (and two CodeMind postings), trimmed to the cards and the links an adapter reads. `test/boards.test.mjs` runs each adapter on them in a real browser |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`). `test/live-ats.mjs` checks the adapters on live forms, by hand, without submitting |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |

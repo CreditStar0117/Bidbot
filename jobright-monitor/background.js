@@ -241,6 +241,15 @@ function workingnomadsSearchUrl(title) {
   return `https://www.workingnomads.com/jobs?${new URLSearchParams({ search: searchTitleOf(title) })}`;
 }
 
+// CodeMind Jobs serves its lists as plain HTML at the same address its app
+// shows them at, so the opening page is the search itself; the adapter reads
+// it and the lists that follow (content-codemind.js).
+function codemindSearchUrl(title, country) {
+  const params = new URLSearchParams({ q: searchTitleOf(title), workplace: "remote" });
+  if (country) params.set("country", country);
+  return `https://jobs.codemind.site/?${params}`;
+}
+
 function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle, country);
@@ -255,6 +264,7 @@ function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "workremotely") return workremotelySearchUrl(searchTitle, country);
   if (sourceKey === "euremotejobs") return euremotejobsSearchUrl(searchTitle, country);
   if (sourceKey === "workingnomads") return workingnomadsSearchUrl(searchTitle);
+  if (sourceKey === "codemind") return codemindSearchUrl(searchTitle, country);
   return null;
 }
 
@@ -264,7 +274,8 @@ function sourceUrl(sourceKey, searchTitle, country) {
 const REGION_NAMES = { US: "US", EU: "European" };
 
 // Which markets a board serves. Almost every one serves a single market and
-// says so as a string; Glassdoor serves both and says so as a list.
+// says so as a string; Glassdoor, Working Nomads and CodeMind Jobs serve both
+// and say so as a list.
 const regionsOf = (source) => [].concat(source?.region || []);
 const servesRegion = (source, region) => regionsOf(source).includes(region);
 // A board of one market, for the places that need a single answer: the plan's
@@ -283,9 +294,9 @@ const SOURCES = {
   },
   glassdoor: {
     name: "Glassdoor",
-    // The one board both regions use: it lists jobs in every country, and
-    // which ones a run sees is the search URL's business, not the board's.
-    // Every other board is one market's.
+    // A board both regions use: it lists jobs in every country, and which
+    // ones a run sees is the search URL's business, not the board's. So are
+    // Working Nomads and CodeMind Jobs; every other board is one market's.
     region: ["US", "EU"],
     url: glassdoorSearchUrl(),
     patterns: ["https://www.glassdoor.com/Job/*"],
@@ -386,11 +397,24 @@ const SOURCES = {
   },
   workingnomads: {
     name: "Working Nomads",
-    region: "EU",
+    // Remote jobs held from anywhere, over half of them from the USA: both
+    // markets, the adapter asking for the places the profile can hold.
+    region: ["US", "EU"],
     url: workingnomadsSearchUrl(),
     // Its list page. Postings are /jobs/<slug>, which the visit queue opens.
     patterns: ["https://www.workingnomads.com/jobs*"],
     script: [EU_KIT, "content-workingnomads.js"]
+  },
+  codemind: {
+    name: "CodeMind Jobs",
+    // Software jobs in every country: both markets, the adapter reading the
+    // profile's country, or its market's part of the world.
+    region: ["US", "EU"],
+    url: codemindSearchUrl(),
+    // The home page and its searches. Postings are /jobs/<slug>, which the
+    // visit queue opens.
+    patterns: ["https://jobs.codemind.site/", "https://jobs.codemind.site/?*"],
+    script: [EU_KIT, "content-codemind.js"]
   }
 };
 
@@ -3838,6 +3862,9 @@ async function pumpOnce() {
   try {
     const reply = await startFeed({
       source: step.source,
+      // The step's own profile, for its country and market; a routed step
+      // has none.
+      profileName: step.route ? null : step.profile || null,
       searchTitle: pair.title,
       autoScroll: true,
       visitJobs: true,
@@ -4393,21 +4420,25 @@ detached("the schedule check", checkSchedule());
 // run has — the region rule, the duplicate filter, the limits, the watchdog.
 // ---------------------------------------------------------------------------
 
-async function startFeed(options) {
+async function startFeed({ profileName = null, ...options }) {
   const sourceKey = options.source || "jobright";
   const baseSource = SOURCES[sourceKey];
   // A board filed by country opens on the country this profile bids in, and
-  // its adapter is told the same. The active profile's is used: a plan step
-  // names its own profile per job, but one board tab serves the whole step,
-  // and the per-job country rule decides every card regardless of which list
-  // page was opened. See "Country only".
-  const country = String((await getProfile()).onlyCountry || "").trim();
+  // its adapter is told the same — and its market, which a board serving both
+  // reads by when the profile names no country. The profile is the one a
+  // plan step names, since every job of that step is written with it;
+  // otherwise, and for a step routed by title, whose jobs each find their own
+  // profile, the active one. The per-job country rule decides every card
+  // regardless of which list page was opened. See "Country only".
+  const profile = (profileName && (await profileForJob({ profileName }))) || (await getProfile());
+  const country = String(profile.onlyCountry || "").trim();
+  const region = profile.region === "EU" ? "EU" : "US";
   // Only overridden for the boards with a search url (sourceUrl returns
   // null for Jobright), so `source === SOURCES.jobright` downstream in
   // openFeedTab still holds and that tab is never force-navigated.
   const builtUrl = sourceUrl(sourceKey, options.searchTitle, country);
   const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;
-  options = { ...options, country };
+  options = { ...options, country, region };
 
   visitEnabled = options.visitJobs !== false;
   saveEnabled = options.saveJobs !== false;
