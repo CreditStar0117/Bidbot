@@ -34,6 +34,7 @@
     "https://www.workremotely.eu/*",
     "https://euremotejobs.com/*",
     "https://www.euremotejobs.com/*",
+    "https://www.workingnomads.com/*",
     "https://boards.greenhouse.io/*",
     "https://boards.eu.greenhouse.io/*",
     "https://job-boards.eu.greenhouse.io/*",
@@ -191,6 +192,11 @@
     {
       "matches": ["https://euremotejobs.com/*", "https://www.euremotejobs.com/*"],
       "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-euremotejobs.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.workingnomads.com/*"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-workingnomads.js"],
       "run_at": "document_idle"
     }
   ],

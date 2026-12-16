@@ -205,6 +205,12 @@ function euremotejobsSearchUrl(title, country) {
   return `https://euremotejobs.com/jobs/?${params}`;
 }
 
+// Working Nomads renders its list from its own search index, so the opening
+// page is only the board's list — the adapter asks the index itself.
+function workingnomadsSearchUrl(title) {
+  return `https://www.workingnomads.com/jobs?${new URLSearchParams({ search: searchTitleOf(title) })}`;
+}
+
 function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle);
@@ -218,6 +224,7 @@ function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "firstengineer") return firstengineerSearchUrl(searchTitle);
   if (sourceKey === "workremotely") return workremotelySearchUrl(searchTitle, country);
   if (sourceKey === "euremotejobs") return euremotejobsSearchUrl(searchTitle, country);
+  if (sourceKey === "workingnomads") return workingnomadsSearchUrl(searchTitle);
   return null;
 }
 
@@ -334,6 +341,14 @@ const SOURCES = {
     // The search and the region lists — postings are /job/<slug>/.
     patterns: ["https://euremotejobs.com/jobs*", "https://euremotejobs.com/job-region/*"],
     script: [EU_KIT, "content-euremotejobs.js"]
+  },
+  workingnomads: {
+    name: "Working Nomads",
+    region: "EU",
+    url: workingnomadsSearchUrl(),
+    // Its list page. Postings are /jobs/<slug>, which the visit queue opens.
+    patterns: ["https://www.workingnomads.com/jobs*"],
+    script: [EU_KIT, "content-workingnomads.js"]
   }
 };
 

@@ -179,5 +179,108 @@ await test("EU Remote Jobs: no country searches every region and walks none", as
   assert.ok(!full[0].includes("search_region"), full[0]);
 });
 
+// ---- Working Nomads ----------------------------------------------------------
+//
+// Its list is not in any page: the board renders it from its own search
+// index. test/fixtures/boards/workingnomads-search.json is a real reply to
+// the query the adapter builds — trimmed to the fields it reads, with one
+// closed job added so the expired rule has something to drop.
+
+const WN_SCRIPTS = ["workplace.js", "pagecheck.js", "content-eu-kit.js", "content-workingnomads.js"];
+
+// The search is a POST, so the stand-in records the body as well.
+async function serveSearch(page, file) {
+  await page.eval(`
+    window.__realFetch = window.__realFetch || window.fetch.bind(window);
+    window.__posts = [];
+    window.__fetched = [];
+    window.__fetchedFull = [];
+    window.fetch = async (url, init) => {
+      const full = new URL(String(url), location.href);
+      window.__fetched.push(full.pathname);
+      window.__fetchedFull.push(full.pathname + full.search);
+      if (full.pathname === "/jobsapi/_search") {
+        window.__posts.push(JSON.parse(init.body));
+        // One page of results only: the second ask comes back empty, which
+        // is how the adapter learns the walk is over.
+        if (window.__posts.length > 1) {
+          return new Response(JSON.stringify({ hits: { hits: [] } }), { status: 200 });
+        }
+        const res = await window.__realFetch(${JSON.stringify(file)});
+        return new Response(await res.text(), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("", { status: 404 });
+    };
+    true
+  `);
+}
+
+await test("Working Nomads: the index is asked, and a closed job is left out", async () => {
+  const page = await browser.newPage("/test/fixtures/boards/workremotely-romania.html");
+  await page.inject(...WN_SCRIPTS);
+  await serveSearch(page, "/test/fixtures/boards/workingnomads-search.json");
+  const started = await page.deliver({
+    type: "START_STREAM",
+    options: { searchTitle: "Engineer", country: "Romania", autoScroll: false }
+  });
+  assert.equal(started?.ok, true);
+  await until(
+    async () => (await page.sent()).some((m) => m.type === "FEED_STATUS" && m.status?.harvestComplete),
+    "the harvest to finish",
+    15000
+  );
+  const jobs = (await page.sent()).filter((m) => m.type === "JOB_FOUND").map((m) => m.job);
+
+  assert.deepEqual(
+    jobs.map((j) => j.title),
+    [
+      "Staff Platform Engineer - Agentic Engineering",
+      "Implementation Engineer",
+      "Senior Software Engineer - Search Engineering - Elasticsearch"
+    ],
+    "the closed job should not be streamed"
+  );
+  const [, implementation] = jobs;
+  assert.equal(implementation.company, "Neara");
+  assert.equal(implementation.location, "Romania");
+  assert.ok(implementation.href.endsWith("/jobs/implementation-engineer-neara-2076845"), implementation.href);
+  assert.equal(implementation.source, "workingnomads");
+  // Every country a job may be held from reaches the country rule.
+  assert.ok(jobs[0].location.includes("Romania"), jobs[0].location);
+  assert.ok(jobs[0].location.includes("Germany"), jobs[0].location);
+});
+
+await test("Working Nomads: the query asks for the title and only places this country can hold", async () => {
+  const page = await browser.newPage("/test/fixtures/boards/workremotely-romania.html");
+  await page.inject(...WN_SCRIPTS);
+  await serveSearch(page, "/test/fixtures/boards/workingnomads-search.json");
+  await page.deliver({
+    type: "START_STREAM",
+    options: { searchTitle: "Data Engineer", country: "Romania", autoScroll: false }
+  });
+  await until(async () => (await page.eval("window.__posts.length")) > 0, "the search", 15000);
+  const [body] = await page.eval("window.__posts");
+
+  assert.deepEqual(body.query.bool.must, [{ match: { title: "Data Engineer" } }]);
+  assert.deepEqual(body.query.bool.must_not, [{ term: { expired: true } }]);
+  const places = body.query.bool.filter[0].bool.should.map((c) => c.match_phrase.locations);
+  assert.equal(places[0], "Romania", JSON.stringify(places));
+  assert.ok(places.includes("Europe") && places.includes("Anywhere"), JSON.stringify(places));
+  assert.equal(body.query.bool.filter[0].bool.minimum_should_match, 1);
+});
+
+await test("Working Nomads: no country asks the index for every place", async () => {
+  const page = await browser.newPage("/test/fixtures/boards/workremotely-romania.html");
+  await page.inject(...WN_SCRIPTS);
+  await serveSearch(page, "/test/fixtures/boards/workingnomads-search.json");
+  await page.deliver({
+    type: "START_STREAM",
+    options: { searchTitle: "Engineer", country: "", autoScroll: false }
+  });
+  await until(async () => (await page.eval("window.__posts.length")) > 0, "the search", 15000);
+  const [body] = await page.eval("window.__posts");
+  assert.equal(body.query.bool.filter, undefined, JSON.stringify(body.query.bool));
+});
+
 await browser.close();
 done();

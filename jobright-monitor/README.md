@@ -6,7 +6,7 @@ side panel docked to the right of the window — one card at a time, live.
 
 It reads US boards (Jobright, Dice, Glassdoor, Built In, Jobgether, Himalayas,
 Greenhouse) and EU boards (BestJobs, DevJob.ro, eJobs, Hipo, RemJobs,
-FirstEngineer, Work Remotely, EU Remote Jobs). See
+FirstEngineer, Work Remotely, EU Remote Jobs, Working Nomads). See
 [EU job boards](#eu-job-boards) for the EU side.
 
 **Only remote jobs are fetched.** Hybrid and on-site jobs are dropped on every
@@ -60,6 +60,7 @@ Every run fetches remote jobs only. Two layers make sure of it.
 | FirstEngineer | `remote=remote` |
 | Work Remotely | every list on it is remote; each card's place is where it hires |
 | EU Remote Jobs | every job on it is remote; the search is filtered to your country's region |
+| Working Nomads | every job on it is remote; the query asks only for places your country can hold |
 | Jobright, BestJobs, DevJob.ro | no filter to ask for — every card carries its work type instead |
 
 **2. Every job is checked against what the board says** (`workplace.js`,
@@ -374,6 +375,7 @@ boards, all searched by the job title typed under the picker:
 | FirstEngineer | its server-rendered result pages with `remote=remote`, 25 a page; each card's work tag is checked | `.desc`, else its `JobPosting` structured data |
 | Work Remotely | the list for your country (`/remote-jobs/romania`), then the field and skill facets that page itself lists and the search names — `data`, `python`, `engineering` and the rest. No country set reads the newest of everywhere | its `JobPosting` structured data, which carries the posting in full where the page shows the board's summary |
 | EU Remote Jobs | its search cut to your country's region (`/jobs/?search_keywords=…&search_region=romania`), then that region's own pages, 40 each, following `next` | `.single_job_listing`, else its `JobPosting` structured data |
+| Working Nomads | its own search index (`POST /jobsapi/_search`), 50 a page: the title, jobs not expired, and `locations` holding your country or a list it belongs to (Europe, the EU, anywhere) | read by the generic fallbacks (the posting renders in the browser) |
 
 Every request is made from the board's own tab, one at a time with a pause, so
 it carries your session and passes the site's bot checks the way your own
@@ -1294,6 +1296,7 @@ to `0` — it is the only place the threshold appears.
 | `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
 | `content-workremotely.js` | Work Remotely: its country and facet lists, read from the board's own tab |
 | `content-euremotejobs.js` | EU Remote Jobs: its region-filtered search, then that region's pages |
+| `content-workingnomads.js` | Working Nomads: its own search index, queried for the title and the places your country can hold |
 | `country.js`     | Country only: the countries, the cities and the regions a job's place can name, and the rules the worker drops jobs anchored to another country by. Imported by `background.js`; never injected into a page |
 | `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
