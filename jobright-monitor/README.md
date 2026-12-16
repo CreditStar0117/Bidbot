@@ -1300,7 +1300,7 @@ to `0` — it is the only place the threshold appears.
 | `presets/eu-master-resume.txt` | The EU master resume, with `{{…}}` placeholders for contact details |
 | `presets/eu-fixed-summary.txt` | The summary every EU resume carries |
 | `presets/eu-fullstack-prompt.txt`, `presets/eu-data-engineer-prompt.txt` | The prompts of the two EU templates |
-| `background.js`  | Opens the tab, guarantees an injected content script, persists jobs |
+| `background.js`  | Opens the tab, guarantees an injected content script, persists jobs. Work nothing waits for — an alarm's callback, the first look at what a worker inherited, a notification click — goes through `detached()`, so a rejection is reported in the worker's console rather than left on chrome://extensions |
 | `automation.js`  | Bid plans, their schedule and title routing: the rules, with no `chrome.*` calls — imported by `background.js` and by the tests |
 | `quality.js`     | Quality rules and the gate: reads a profile's rules, checks a parsed answer against them, words the corrections — no `chrome.*` calls |
 | `icons/bidbot-128.png` | The run notifications' icon |

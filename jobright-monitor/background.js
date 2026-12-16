@@ -323,6 +323,38 @@ function wait(ms, signal) {
 }
 
 // ---------------------------------------------------------------------------
+// Work nothing is waiting for
+//
+// An alarm's callback, the first look at what this worker inherited, a click
+// on a notification: each starts an async chain with no caller to catch it.
+// Left bare, a rejection in one lands on chrome://extensions as "Uncaught (in
+// promise)", where it stays until someone clears it and buries any error that
+// does matter.
+//
+// Most of them are not faults at all. Chrome stops a service worker whenever
+// it likes — and reloading the extension stops it outright — so a chain in
+// flight at that moment rejects with Chrome's own "No SW", meaning only that
+// the worker it was talking to has gone. Nothing is lost: whatever a run
+// still owed is picked up by the next worker's resumeRun(), which is the
+// first thing it does.
+//
+// So: a teardown is noted and nothing more, and anything else is a warning
+// naming what was running when it failed.
+// ---------------------------------------------------------------------------
+
+// Chrome's wording for "the worker you were talking to is gone", in the
+// several shapes it comes in.
+const WORKER_GONE = /\bno sw\b|service worker|extension context invalidated|message port closed/i;
+
+function detached(what, promise) {
+  return Promise.resolve(promise).catch((err) => {
+    const why = err?.message || String(err);
+    if (WORKER_GONE.test(why)) console.log(`[jobright] ${what}: the worker was taken down first (${why})`);
+    else console.warn(`[jobright] ${what} failed: ${why}`);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The toolbar button opens the panel directly — there is no popup.
 // ---------------------------------------------------------------------------
 
@@ -1083,12 +1115,12 @@ async function resumeRun() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === RUN_ALARM) resumeRun();
+  if (alarm.name === RUN_ALARM) detached("resuming the run", resumeRun());
 });
 
 // Whatever started this worker — an alarm, the panel opening, a message from a
 // feed tab — the first thing it does is find out what it inherited.
-resumeRun();
+detached("reading what this worker inherited", resumeRun());
 
 // ---------------------------------------------------------------------------
 // Remote only
@@ -1262,7 +1294,7 @@ function enqueueCheck(job) {
   if (!job?.key || checked.has(job.key)) return;
   checked.add(job.key);
   checkQueue.push(job);
-  drainChecks();
+  detached("the candidate filter", drainChecks());
 }
 
 async function drainChecks() {
@@ -1409,7 +1441,7 @@ function enqueue(job) {
   if (!visitEnabled || !job?.href || queued.has(job.key)) return;
   queued.add(job.key);
   queue.push(job);
-  drain();
+  detached("the visit queue", drain());
 }
 
 function broadcast(message) {
@@ -4141,12 +4173,12 @@ async function showApplying() {
 
 chrome.notifications?.onClicked.addListener((notificationId) => {
   if (notificationId.startsWith("apply-")) {
-    showApplying();
+    detached("opening the applying pane", showApplying());
     chrome.notifications.clear(notificationId).catch(() => {});
     return;
   }
   if (!notificationId.startsWith(RUN_NOTIFICATION)) return;
-  showRun(notificationId.slice(RUN_NOTIFICATION.length));
+  detached("opening the run", showRun(notificationId.slice(RUN_NOTIFICATION.length)));
   chrome.notifications.clear(notificationId).catch(() => {});
 });
 
@@ -4239,13 +4271,13 @@ async function decideSlots(now) {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === PLAN_ALARM) checkSchedule();
+  if (alarm.name === PLAN_ALARM) detached("the schedule check", checkSchedule());
 });
 
 // Every worker start checks too: a slot that passed while Chrome was closed
 // or the worker was down is run or recorded missed, and the alarm — which a
 // browser restart may not keep — is set again.
-checkSchedule();
+detached("the schedule check", checkSchedule());
 
 // ---------------------------------------------------------------------------
 // Starting a board
@@ -4606,13 +4638,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // collector is asked about it first; only what it does not already have
     // gets stored, shown, and queued for the real work.
     if (sender.tab) {
-      noteCard();
+      detached("counting a card", noteCard());
       enqueueCheck(msg.job);
     }
     return false;
   }
   if (msg?.type === "FEED_STATUS") {
-    onFeedStatus(msg.status, sender);
+    detached("reading the feed's status", onFeedStatus(msg.status, sender));
     return false;
   }
 
