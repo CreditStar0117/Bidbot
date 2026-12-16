@@ -6,7 +6,8 @@ side panel docked to the right of the window — one card at a time, live.
 
 It reads US boards (Jobright, Dice, Glassdoor, Built In, Jobgether, Himalayas,
 Greenhouse) and EU boards (BestJobs, DevJob.ro, eJobs, Hipo, RemJobs,
-FirstEngineer). See [EU job boards](#eu-job-boards) for the EU side.
+FirstEngineer, Work Remotely, EU Remote Jobs, Working Nomads). See
+[EU job boards](#eu-job-boards) for the EU side.
 
 **Only remote jobs are fetched.** Hybrid and on-site jobs are dropped on every
 board — see [Remote only](#remote-only).
@@ -57,6 +58,9 @@ Every run fetches remote jobs only. Two layers make sure of it.
 | Hipo | its **Remote** filter, `/cautajobfiltre/Toate-Domeniile/Toate-Orasele/Remote/<title>` |
 | RemJobs | `workplace=remote` on its API |
 | FirstEngineer | `remote=remote` |
+| Work Remotely | every list on it is remote; each card's place is where it hires |
+| EU Remote Jobs | every job on it is remote; the search is filtered to your country's region |
+| Working Nomads | every job on it is remote; the query asks only for places your country can hold |
 | Jobright, BestJobs, DevJob.ro | no filter to ask for — every card carries its work type instead |
 
 **2. Every job is checked against what the board says** (`workplace.js`,
@@ -369,10 +373,14 @@ boards, all searched by the job title typed under the picker:
 | Hipo | its **Remote**-filtered result pages (`/cautajobfiltre/…/Remote/<title>`), 20 a page, following `rel="next"` | `#anunt-content` |
 | RemJobs (Europe) | its JSON API with `region=europe&workplace=remote`, 15 a page; closed jobs skipped | read by the generic fallbacks |
 | FirstEngineer | its server-rendered result pages with `remote=remote`, 25 a page; each card's work tag is checked | `.desc`, else its `JobPosting` structured data |
+| Work Remotely | the list for your country (`/remote-jobs/romania`), then the field and skill facets that page itself lists and the search names — `data`, `python`, `engineering` and the rest. No country set reads the newest of everywhere | its `JobPosting` structured data, which carries the posting in full where the page shows the board's summary |
+| EU Remote Jobs | its search cut to your country's region (`/jobs/?search_keywords=…&search_region=romania`), then that region's own pages, 40 each, following `next` | `.single_job_listing`, else its `JobPosting` structured data |
+| Working Nomads | its own search index (`POST /jobsapi/_search`), 50 a page: the title, jobs not expired, and `locations` holding your country or a list it belongs to (Europe, the EU, anywhere) | read by the generic fallbacks (the posting renders in the browser) |
 
 Every request is made from the board's own tab, one at a time with a pause, so
 it carries your session and passes the site's bot checks the way your own
-browsing does. eJobs and RemJobs refuse anything that is not a browser; if a
+browsing does. eJobs, RemJobs and EU Remote Jobs refuse anything that is not a
+browser; if a
 board shows a check page, pass it in the tab and press **Start** again.
 
 The same title rule as Greenhouse applies, so the sites' loose matches are
@@ -1286,6 +1294,9 @@ to `0` — it is the only place the threshold appears.
 | File             | Role |
 |------------------|------|
 | `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
+| `content-workremotely.js` | Work Remotely: its country and facet lists, read from the board's own tab |
+| `content-euremotejobs.js` | EU Remote Jobs: its region-filtered search, then that region's pages |
+| `content-workingnomads.js` | Working Nomads: its own search index, queried for the title and the places your country can hold |
 | `country.js`     | Country only: the countries, the cities and the regions a job's place can name, and the rules the worker drops jobs anchored to another country by. Imported by `background.js`; never injected into a page |
 | `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
@@ -1311,6 +1322,7 @@ to `0` — it is the only place the threshold appears.
 | `applying.js`    | The application queue: finding the form, filling, the final check, modes, the breaker, submitting, receipts and Needs you — imported by `background.js` |
 | `content-apply-kit.js` | Loaded in every frame of an application tab: reads the form, sets and reads back each widget, uploads files, presses a step or submit when told, reports sign-ins and other situations |
 | `apply-greenhouse.js`, `apply-lever.js`, `apply-ashby.js`, `apply-workable.js`, `apply-teamtailor.js`, `apply-recruitee.js` | The site adapters, loaded after the kit on each site's hosts: what only that site knows (its closed and confirmation pages; Lever's location box; Ashby's autofill box and checkbox groups; where Teamtailor's and Recruitee's forms stand; Recruitee's video questions) |
+| `test/fixtures/boards/` | Pages saved from the EU boards' own lists, trimmed to the cards and the links an adapter reads. `test/boards.test.mjs` runs each adapter on them in a real browser |
 | `test/`          | Tests: `node test/<name>.test.mjs`. The worker tests load the real `background.js` against a simulated Chrome (`test/harness.mjs`); the panel tests drive the real panel in headless Chrome (`test/panel.mjs`). `test/live-ats.mjs` checks the adapters on live forms, by hand, without submitting |
 | `sidepanel.html` | The panel shell — tab bar and the three panes |
 | `sidepanel.css`  | Panel styling, light and dark |

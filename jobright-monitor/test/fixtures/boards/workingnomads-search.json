@@ -1,0 +1,113 @@
+{
+  "took": 1,
+  "timed_out": false,
+  "_shards": {
+    "total": 1,
+    "successful": 1,
+    "skipped": 0,
+    "failed": 0
+  },
+  "hits": {
+    "total": {
+      "value": 25,
+      "relation": "eq"
+    },
+    "max_score": 7.3097506,
+    "hits": [
+      {
+        "_id": "2095458",
+        "_source": {
+          "id": 2095458,
+          "title": "Staff Platform Engineer - Agentic Engineering",
+          "slug": "staff-platform-engineer-agentic-engineering-n8n-2095458",
+          "company": "n8n",
+          "locations": [
+            "Germany",
+            "Albania",
+            "Austria",
+            "Belgium",
+            "Bulgaria",
+            "Croatia",
+            "Czechia",
+            "Denmark",
+            "Estonia",
+            "Finland",
+            "Greece",
+            "Hungary",
+            "Ireland",
+            "Latvia",
+            "Lithuania",
+            "Moldova",
+            "Montenegro",
+            "Netherlands",
+            "Norway",
+            "Poland",
+            "Portugal",
+            "Romania",
+            "Serbia",
+            "Slovakia",
+            "Slovenia",
+            "Spain",
+            "UK"
+          ],
+          "position_type": "ft",
+          "expired": false,
+          "category_name": "System Administration"
+        }
+      },
+      {
+        "_id": "2076845",
+        "_source": {
+          "id": 2076845,
+          "title": "Implementation Engineer",
+          "slug": "implementation-engineer-neara-2076845",
+          "company": "Neara",
+          "locations": [
+            "Romania"
+          ],
+          "position_type": "ft",
+          "expired": false,
+          "category_name": "Consulting"
+        }
+      },
+      {
+        "_id": "2092055",
+        "_source": {
+          "id": 2092055,
+          "title": "Senior Software Engineer - Search Engineering - Elasticsearch",
+          "slug": "senior-software-engineer-search-engineering-elasticsearch-elastic",
+          "company": "Elastic",
+          "locations": [
+            "Greece",
+            "Ireland",
+            "Norway",
+            "Poland",
+            "Portugal",
+            "Romania",
+            "Spain",
+            "Switzerland",
+            "UK"
+          ],
+          "position_type": "ft",
+          "expired": false,
+          "category_name": "Development"
+        }
+      },
+      {
+        "_id": "2000001",
+        "_source": {
+          "id": 2000001,
+          "title": "Platform Engineer (closed)",
+          "slug": "platform-engineer-closed-acme-2000001",
+          "company": "Acme",
+          "locations": [
+            "Romania"
+          ],
+          "position_type": "ft",
+          "expired": true,
+          "category_name": "Development"
+        }
+      }
+    ]
+  }
+}

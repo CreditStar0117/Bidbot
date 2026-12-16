@@ -30,6 +30,11 @@
     "https://remjobs.works/*",
     "https://firstengineer.work/*",
     "https://www.firstengineer.work/*",
+    "https://workremotely.eu/*",
+    "https://www.workremotely.eu/*",
+    "https://euremotejobs.com/*",
+    "https://www.euremotejobs.com/*",
+    "https://www.workingnomads.com/*",
     "https://boards.greenhouse.io/*",
     "https://boards.eu.greenhouse.io/*",
     "https://job-boards.eu.greenhouse.io/*",
@@ -177,6 +182,21 @@
     {
       "matches": ["https://firstengineer.work/*", "https://www.firstengineer.work/*"],
       "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-firstengineer.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://workremotely.eu/*", "https://www.workremotely.eu/*"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-workremotely.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://euremotejobs.com/*", "https://www.euremotejobs.com/*"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-euremotejobs.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.workingnomads.com/*"],
+      "js": ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-workingnomads.js"],
       "run_at": "document_idle"
     }
   ],
