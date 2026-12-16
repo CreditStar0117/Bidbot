@@ -65,9 +65,11 @@ const SOURCE_NAMES = {
   ejobs: "eJobs",
   hipo: "Hipo",
   remjobs: "RemJobs",
-  firstengineer: "FirstEngineer"
+  firstengineer: "FirstEngineer",
+  workremotely: "Work Remotely",
+  euremotejobs: "EU Remote Jobs"
 };
-const EU_SOURCES = new Set(["bestjobs", "devjob", "ejobs", "hipo", "remjobs", "firstengineer"]);
+const EU_SOURCES = new Set(["bestjobs", "devjob", "ejobs", "hipo", "remjobs", "firstengineer", "workremotely", "euremotejobs"]);
 const SUPPORTED_SOURCES = new Set([
   "jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse",
   ...EU_SOURCES
@@ -91,7 +93,9 @@ const SOURCE_OPENING = {
   ejobs: "Opening the eJobs search…",
   hipo: "Opening the Hipo search…",
   remjobs: "Opening the RemJobs search…",
-  firstengineer: "Opening the FirstEngineer search…"
+  firstengineer: "Opening the FirstEngineer search…",
+  workremotely: "Opening the Work Remotely list for your country…",
+  euremotejobs: "Opening the EU Remote Jobs search…"
 };
 const SOURCE_KEY = "jobSource";
 

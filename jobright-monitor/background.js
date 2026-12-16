@@ -176,7 +176,36 @@ const APPLYLINK_SCRIPT = "applylink.js";
 
 // Only the searchable boards with a search page take the title in the url;
 // Jobright's, Greenhouse's and DevJob's are fixed.
-function sourceUrl(sourceKey, searchTitle) {
+// Work Remotely files its lists by country rather than by search: the right
+// opening page is the profile's own country, and the newest of everywhere for
+// a profile that sets none. The adapter narrows it from there (country.js for
+// the country itself, content-workremotely.js for the facets).
+function workremotelySearchUrl(_title, country) {
+  const slug = countrySlugOf(country);
+  return slug ? `https://workremotely.eu/remote-jobs/${slug}` : "https://workremotely.eu/";
+}
+
+// "Romania" → "romania", for the boards that put the country in the path or
+// in a filter. Blank for a profile that bids everywhere.
+const countrySlugOf = (country) =>
+  String(country || "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+// EU Remote Jobs searches and filters by region in one URL, so the opening
+// page is already the country's jobs for this title.
+function euremotejobsSearchUrl(title, country) {
+  const params = new URLSearchParams({ search_keywords: searchTitleOf(title) });
+  const region = countrySlugOf(country);
+  if (region) params.set("search_region", region);
+  return `https://euremotejobs.com/jobs/?${params}`;
+}
+
+function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle);
   if (sourceKey === "himalayas") return himalayasSearchUrl(searchTitle);
@@ -187,6 +216,8 @@ function sourceUrl(sourceKey, searchTitle) {
   if (sourceKey === "hipo") return hipoSearchUrl(searchTitle);
   if (sourceKey === "remjobs") return remjobsSearchUrl(searchTitle);
   if (sourceKey === "firstengineer") return firstengineerSearchUrl(searchTitle);
+  if (sourceKey === "workremotely") return workremotelySearchUrl(searchTitle, country);
+  if (sourceKey === "euremotejobs") return euremotejobsSearchUrl(searchTitle, country);
   return null;
 }
 
@@ -287,6 +318,22 @@ const SOURCES = {
     url: firstengineerSearchUrl(),
     patterns: ["https://firstengineer.work/jobs*"], // postings are /job/<slug>
     script: [EU_KIT, "content-firstengineer.js"]
+  },
+  workremotely: {
+    name: "Work Remotely",
+    region: "EU",
+    url: workremotelySearchUrl(),
+    // The country and facet lists and the home page — postings are /jobs/<slug>.
+    patterns: ["https://workremotely.eu/", "https://workremotely.eu/remote-jobs*"],
+    script: [EU_KIT, "content-workremotely.js"]
+  },
+  euremotejobs: {
+    name: "EU Remote Jobs",
+    region: "EU",
+    url: euremotejobsSearchUrl(),
+    // The search and the region lists — postings are /job/<slug>/.
+    patterns: ["https://euremotejobs.com/jobs*", "https://euremotejobs.com/job-region/*"],
+    script: [EU_KIT, "content-euremotejobs.js"]
   }
 };
 
@@ -4291,11 +4338,18 @@ detached("the schedule check", checkSchedule());
 async function startFeed(options) {
   const sourceKey = options.source || "jobright";
   const baseSource = SOURCES[sourceKey];
+  // A board filed by country opens on the country this profile bids in, and
+  // its adapter is told the same. The active profile's is used: a plan step
+  // names its own profile per job, but one board tab serves the whole step,
+  // and the per-job country rule decides every card regardless of which list
+  // page was opened. See "Country only".
+  const country = String((await getProfile()).onlyCountry || "").trim();
   // Only overridden for the boards with a search url (sourceUrl returns
   // null for Jobright), so `source === SOURCES.jobright` downstream in
   // openFeedTab still holds and that tab is never force-navigated.
-  const builtUrl = sourceUrl(sourceKey, options.searchTitle);
+  const builtUrl = sourceUrl(sourceKey, options.searchTitle, country);
   const source = builtUrl ? { ...baseSource, url: builtUrl } : baseSource;
+  options = { ...options, country };
 
   visitEnabled = options.visitJobs !== false;
   saveEnabled = options.saveJobs !== false;

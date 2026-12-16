@@ -293,6 +293,10 @@
       const matches = titleMatcher(search);
       const ctx = {
         search,
+        // The country this profile bids in, when it sets one (country.js).
+        // A board organised by country opens the right list with it; the
+        // per-job rule in the worker still decides every card either way.
+        country: String(options.country || "").trim(),
         autoScroll: options.autoScroll !== false,
         active,
         maxPages: MAX_PAGES,
