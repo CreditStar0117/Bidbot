@@ -59,9 +59,39 @@ function diceSearchUrl(title) {
 // a dash-joined slug, and again as character offsets (`KO<start>,<end>`) into
 // that same slug — seemingly for highlighting. Both have to move together or
 // Glassdoor serves a mismatched or empty result page.
-function glassdoorSearchUrl(title) {
+// Glassdoor's nation ids, as they appear in one of its own search URLs:
+// /Job/romania-…-SRCH_IL.0,7_IN203_… means Romania is 203. Only the ones
+// seen are here — a country that is not listed searches Glassdoor's own
+// Remote location instead, and the per-job country rule filters what comes
+// back, so an unknown country costs relevance and not correctness. To add
+// one, search it on Glassdoor and copy the number after `_IN`.
+const GLASSDOOR_NATIONS = { romania: 203 };
+
+// Two searches, because Glassdoor is the one board both regions use.
+//
+// With a country: that nation's remote jobs, which is the URL Glassdoor
+// itself builds — "romania-remote-data-engineer-jobs". The offsets in it are
+// not decoration: IL.0,<n> is where the location ends in the slug and
+// KO<a>,<b> is where the keyword runs, and Glassdoor reads the search back
+// out of them.
+//
+// Without one: its Remote location (IS11047), as before.
+function glassdoorSearchUrl(title, country) {
   const raw = String(title || "").trim() || DEFAULT_SEARCH_TITLE;
   const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "data-engineer";
+  const nation = GLASSDOOR_NATIONS[countrySlugOf(country)];
+
+  if (nation) {
+    const place = countrySlugOf(country);
+    const keyword = `remote-${slug}`;
+    const start = place.length + 1;
+    return (
+      `https://www.glassdoor.com/Job/${place}-${keyword}-jobs-` +
+      `SRCH_IL.0,${place.length}_IN${nation}_KO${start},${start + keyword.length}.htm` +
+      `?locId=${nation}&locT=N`
+    );
+  }
+
   const prefix = "remote-";
   const start = prefix.length;
   const end = start + slug.length;
@@ -213,7 +243,7 @@ function workingnomadsSearchUrl(title) {
 
 function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
-  if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle);
+  if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle, country);
   if (sourceKey === "himalayas") return himalayasSearchUrl(searchTitle);
   if (sourceKey === "builtin") return builtinSearchUrl(searchTitle);
   if (sourceKey === "jobgether") return jobgetherSearchUrl(searchTitle);
@@ -233,6 +263,15 @@ function sourceUrl(sourceKey, searchTitle, country) {
 // As adjectives: "a US board", "European jobs".
 const REGION_NAMES = { US: "US", EU: "European" };
 
+// Which markets a board serves. Almost every one serves a single market and
+// says so as a string; Glassdoor serves both and says so as a list.
+const regionsOf = (source) => [].concat(source?.region || []);
+const servesRegion = (source, region) => regionsOf(source).includes(region);
+// A board of one market, for the places that need a single answer: the plan's
+// routing tables. A board of two has no single answer, and a routed step on
+// one is refused at Save (automation.js).
+const soleRegionOf = (source) => regionsOf(source)[0] || "US";
+
 const SOURCES = {
   jobright: { name: "Jobright", region: "US", url: TARGET, patterns: RECOMMEND_PATTERNS, script: "content.js" },
   dice: {
@@ -244,7 +283,10 @@ const SOURCES = {
   },
   glassdoor: {
     name: "Glassdoor",
-    region: "US",
+    // The one board both regions use: it lists jobs in every country, and
+    // which ones a run sees is the search URL's business, not the board's.
+    // Every other board is one market's.
+    region: ["US", "EU"],
     url: glassdoorSearchUrl(),
     patterns: ["https://www.glassdoor.com/Job/*"],
     script: "content-glassdoor.js"
@@ -3598,7 +3640,7 @@ async function stampJob(job) {
   job.step = pair.step;
   job.apply = step.apply;
   if (step.route) {
-    const routed = Auto.routeTitle(job.title, run.routing[SOURCES[step.source].region]);
+    const routed = Auto.routeTitle(job.title, run.routing[soleRegionOf(SOURCES[step.source])]);
     job.profileName = routed.profile;
     job.routeRule = routed.rule;
   } else {
@@ -3658,8 +3700,9 @@ async function startPlan(planId, { slot = null, manual = false } = {}) {
   // half a step one way and half the other.
   const routing = {};
   for (const step of plan.steps) {
-    const region = SOURCES[step.source].region;
-    routing[region] ??= Auto.routingFor(ctx.routing, region, ctx.profiles);
+    for (const region of regionsOf(SOURCES[step.source])) {
+      routing[region] ??= Auto.routingFor(ctx.routing, region, ctx.profiles);
+    }
   }
 
   const pairs = Auto.planPairs(plan);
@@ -4421,14 +4464,15 @@ async function handle(msg) {
       // resume and country are written for those employers. Checked before
       // anything is opened or any run state is touched.
       const profileRegion = (await getProfile()).region;
-      if (baseSource.region !== profileRegion) {
+      if (!servesRegion(baseSource, profileRegion)) {
+        const serves = regionsOf(baseSource);
         return {
           ok: false,
           regionMismatch: true,
           error:
-            `${baseSource.name} is a ${REGION_NAMES[baseSource.region]} board, but the active profile bids on ` +
-            `${REGION_NAMES[profileRegion]} jobs — load ${baseSource.region === "EU" ? "an EU" : "a US"} profile, ` +
-            "or change Region, in Settings → Profile"
+            `${baseSource.name} is a ${serves.map((r) => REGION_NAMES[r]).join(" and ")} board, but the ` +
+            `active profile bids on ${REGION_NAMES[profileRegion]} jobs — load ` +
+            `${serves.includes("EU") ? "an EU" : "a US"} profile, or change Region, in Settings → Profile`
         };
       }
 

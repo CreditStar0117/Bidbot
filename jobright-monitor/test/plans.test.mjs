@@ -73,6 +73,25 @@ await test("1.1 a region mismatch is refused, naming step, board region and prof
   assert.match(r.errors[0].message, /Step 2 \(Dice\): Dice is a US board, but its profile "EU full stack" bids on European jobs/);
 });
 
+await test("1.1 Glassdoor takes a profile of either market", async () => {
+  for (const profile of ["EU full stack", "US · Data"]) {
+    const r = await worker.call({
+      type: "SAVE_PLAN",
+      plan: plan([{ source: "glassdoor", titles: ["x"], profile }])
+    });
+    assert.equal(r.ok, true, `${profile}: ${r.error}`);
+  }
+});
+
+await test("1.1 Glassdoor cannot route by title, since the rules are per market", async () => {
+  const r = await worker.call({ type: "SAVE_PLAN", plan: plan([{ source: "glassdoor", titles: ["x"], route: true }]) });
+  assert.equal(r.ok, false);
+  assert.match(
+    r.error,
+    /Glassdoor bids on US and European jobs, so route by title cannot tell which rules to use — pick a saved profile/
+  );
+});
+
 await test("1.1 route by title is checked against every profile routing can choose", async () => {
   state.local.automation = { routing: { EU: { rules: [{ words: ["data engineer"], profile: "US · Data" }], fallback: "EU full stack" } } };
   const r = await worker.call({ type: "SAVE_PLAN", plan: plan([{ source: "bestjobs", titles: ["x"], route: true }]) });
