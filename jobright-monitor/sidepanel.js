@@ -71,11 +71,16 @@ const SOURCE_NAMES = {
   workingnomads: "Working Nomads"
 };
 const EU_SOURCES = new Set(["bestjobs", "devjob", "ejobs", "hipo", "remjobs", "firstengineer", "workremotely", "euremotejobs", "workingnomads"]);
+// Boards that serve both markets. Glassdoor lists jobs in every country, so
+// which ones a run sees is its search URL's business: the worker points it at
+// the profile's own country for an EU profile and at Remote for a US one.
+const DUAL_SOURCES = new Set(["glassdoor"]);
 const SUPPORTED_SOURCES = new Set([
   "jobright", "dice", "glassdoor", "builtin", "jobgether", "himalayas", "greenhouse",
   ...EU_SOURCES
 ]);
 const sourceRegion = (source) => (EU_SOURCES.has(source) ? "EU" : "US");
+const sourceServes = (source, region) => DUAL_SOURCES.has(source) || sourceRegion(source) === region;
 // The saved profile's region, once it has loaded. Kept here rather than read
 // off savedProfile, which is declared further down than the first
 // selectSource() call.
@@ -613,7 +618,7 @@ function syncSourceNote() {
   const region = sourceRegion(jobSource);
   if (!SUPPORTED_SOURCES.has(jobSource)) {
     note = `${SOURCE_NAMES[jobSource]} is not connected yet — every other board fetches jobs.`;
-  } else if (profileRegion && profileRegion !== region) {
+  } else if (profileRegion && !sourceServes(jobSource, profileRegion)) {
     note = region === "EU"
       ? `${SOURCE_NAMES[jobSource]} is a European board, but the active profile bids on US jobs — ` +
         "load an EU profile under Settings → Profile, then Save."
@@ -1742,7 +1747,10 @@ function boardSelect(step) {
   for (const region of ["US", "EU"]) {
     const group = el("optgroup", { label: region === "US" ? "United States" : "Europe" });
     for (const [key, s] of Object.entries(automation?.sources || {})) {
-      if (s.region === region) group.append(el("option", { value: key, textContent: s.name }));
+      // A board serving both markets appears under both.
+      if ([].concat(s.region || []).includes(region)) {
+        group.append(el("option", { value: key, textContent: s.name }));
+      }
     }
     select.append(group);
   }
@@ -1753,14 +1761,24 @@ function boardSelect(step) {
 // Only the profiles of the board's region can write for it, and "Route by
 // title" lets the job's title choose among them.
 function fillProfileSelect(select, step) {
-  const region = sourceInfo(step.source)?.region;
-  const fitting = (automation?.profiles || []).filter((p) => p.region === region);
+  // A board serving both markets takes a profile of either.
+  const regions = [].concat(sourceInfo(step.source)?.region || []);
+  const fitting = (automation?.profiles || []).filter((p) => regions.includes(p.region));
   select.replaceChildren();
   if (!fitting.length) {
-    select.append(el("option", { value: "", textContent: `No saved ${region === "EU" ? "EU" : "US"} profile — save one under Profile` }));
+    const which = regions.map((r) => (r === "EU" ? "EU" : "US")).join(" or ");
+    select.append(el("option", { value: "", textContent: `No saved ${which} profile — save one under Profile` }));
   }
   for (const p of fitting) select.append(el("option", { value: p.name, textContent: p.name }));
-  select.append(el("option", { value: ROUTE, textContent: "Route by title (Automation → routing)" }));
+  // Routing rules are kept per market, so a board serving both cannot route.
+  if (regions.length < 2) {
+    select.append(el("option", { value: ROUTE, textContent: "Route by title (Automation → routing)" }));
+  }
+  // A step already set to route, moved onto a board that cannot: shown
+  // rather than silently swapped, so Save can say why.
+  if (step.route && regions.length > 1) {
+    select.prepend(el("option", { value: ROUTE, textContent: "Route by title (does not fit this board)" }));
+  }
   if (step.route) select.value = ROUTE;
   else if (fitting.some((p) => p.name === step.profile)) select.value = step.profile;
   else {

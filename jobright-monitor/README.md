@@ -400,6 +400,24 @@ opens, so a resume written for one market is never sent to the other. The
 panel says so under the picker as soon as the two disagree. A profile saved
 before regions existed is a US profile.
 
+**Glassdoor is the exception**: it lists jobs in every country, so it serves
+both. Which jobs a run sees is its search URL's business, and the worker
+picks that from the profile — the profile's own country for an EU profile
+(`/Job/romania-remote-data-engineer-jobs-SRCH_IL.0,7_IN203_…`), Glassdoor's
+Remote location for a US one. It shows under both groups in a plan's board
+picker and takes a saved profile of either market.
+
+Glassdoor's country search needs that country's nation id, the number after
+`_IN` in one of its own search URLs. `GLASSDOOR_NATIONS` in `background.js`
+holds the ones seen so far; a country that is not listed falls back to the
+Remote search, and the country rule filters what comes back, so an unknown
+country costs relevance rather than correctness.
+
+One thing a board of both markets cannot do is **route by title**: routing
+rules are kept per market, so there is no way to say which set a title should
+be read against. A Glassdoor step names a saved profile instead, and Save
+says so if it does not.
+
 ### Saved profiles and the EU templates
 
 Settings → Profile → **Saved profiles** keeps a whole setup — prompt, master

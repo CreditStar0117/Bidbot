@@ -86,12 +86,17 @@ export function normalizePlan(input) {
 // Every reason the plan cannot be saved, each naming its step, so the panel
 // can show them all at once instead of one per Save.
 //
-//   sources:  the worker's SOURCES table ({ key: { name, region, script } })
+//   sources:  the worker's SOURCES table ({ key: { name, region, script } }),
+//             where `region` is one market or, for a board serving both, a
+//             list of them
 //   profiles: saved profiles by name ({ name: { region, ... } })
 //   routing:  routing by region, as routingFor() reads it
 export function validatePlan(plan, { sources, profiles, routing }) {
   const errors = [];
   const regionName = { US: "US", EU: "European" };
+  // A board serves one market, or — Glassdoor alone — both.
+  const regionsOf = (source) => [].concat(source?.region || []);
+  const serves = (source) => regionsOf(source).map((r) => regionName[r]).join(" and ");
 
   if (!plan.name) errors.push({ step: null, message: "the plan needs a name" });
   if (!plan.steps.length) errors.push({ step: null, message: "the plan has no steps" });
@@ -114,9 +119,14 @@ export function validatePlan(plan, { sources, profiles, routing }) {
 
     // Each profile this step can write with, and why it is there.
     const chosen = [];
-    if (step.route) {
-      const r = routingFor(routing, source.region);
-      if (!r.fallback) fail(`route by title needs a fallback profile for ${regionName[source.region]} jobs — set it under Automation → Routing`);
+    if (step.route && regionsOf(source).length > 1) {
+      // Routing rules are kept per market, and a board serving both gives no
+      // way to say which set a title should be read against.
+      fail(`${source.name} bids on ${serves(source)} jobs, so route by title cannot tell which rules to use — pick a saved profile`);
+    } else if (step.route) {
+      const region = regionsOf(source)[0];
+      const r = routingFor(routing, region);
+      if (!r.fallback) fail(`route by title needs a fallback profile for ${regionName[region]} jobs — set it under Automation → Routing`);
       for (const rule of r.rules) chosen.push({ name: rule.profile, why: `routing rule "${rule.words.join(", ")}"` });
       if (r.fallback) chosen.push({ name: r.fallback, why: "the routing fallback" });
     } else if (!step.profile) {
@@ -131,9 +141,9 @@ export function validatePlan(plan, { sources, profiles, routing }) {
         continue;
       }
       const region = profiles[name].region === "EU" ? "EU" : "US";
-      if (region !== source.region) {
+      if (!regionsOf(source).includes(region)) {
         fail(
-          `${source.name} is a ${regionName[source.region]} board, but ${why} "${name}" bids on ` +
+          `${source.name} is a ${serves(source)} board, but ${why} "${name}" bids on ` +
             `${regionName[region]} jobs`
         );
       }
