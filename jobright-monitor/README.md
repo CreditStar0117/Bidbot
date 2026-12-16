@@ -93,6 +93,57 @@ Jobright's recommend page has no search to filter: it shows what your
 Jobright job preferences ask for. Setting the work model there to remote only
 means fewer of its cards are dropped here.
 
+## Country only
+
+Remote is not the same as remote from here. The same remote search returns
+*Berlin, Germany · Remote* — remote inside Germany, for people who already
+live and may work there — beside *Europe · Remote*, which someone in
+Bucharest can actually take. One EU run of fifty cards had eleven of the
+second kind; the other thirty-nine were applications nobody would read.
+
+Settings → Profile → **Bid only in** takes a country name. Blank, which is
+how every profile starts, bids on every country, exactly as before. Both EU
+templates ship with Romania.
+
+With a country set, each job is checked twice, the way the remote rule is
+(`country.js`, imported by the worker — nothing is injected into a page):
+
+- **The card, as it arrives** — the place the board printed on it ("Poland",
+  "Lisbon, Portugal", "Europe") and the place its title sets off
+  ("… (Remote from Poland)"). A card anchored elsewhere is dropped like a
+  duplicate: never listed, never stored, never opened, and the collector is
+  never even asked about it. The queue line counts them: `· 39 elsewhere`.
+- **The posting, once read** — sentences that bind where the holder must
+  live: "you must be based in Germany", "candidates need to be located in
+  Poland", "we can only hire in the Netherlands", "residents of Spain only",
+  "you must have the right to work in Ireland". The row says why, e.g.
+  *Not Romania · Germany per the description — "must be based in germany" ·
+  skipped*, and no resume is written or sent.
+
+What counts:
+
+- **A region the country belongs to is open to it.** "Europe", "European
+  Union", "EU", "EEA", "EMEA", "CEE", "Eastern Europe", "Balkans",
+  "anywhere" and "worldwide" all keep a Romanian job. "Nordics", "DACH",
+  "Benelux", "Baltics", "Western Europe", "LATAM" and "APAC" do not.
+- **On a card, the country wins over the places beside it.** "Europe (Poland
+  preferred)" and "Romania, Bulgaria, Poland" are both kept.
+- **In a posting, a sentence that binds where the holder lives beats the
+  card.** A card filed under "Europe" whose description says the person must
+  be based in Germany is a German job.
+- **Only such sentences count in a description.** A Berlin headquarters,
+  customers in the US or colleagues in Brazil say nothing about where the
+  holder lives, and none of them drops a job.
+- **A job that names no place is kept** — it came from the board's own
+  search, the same benefit of the doubt the remote rule gives.
+- **A language is not a place**: "Java / JEE Software Engineer with German"
+  is not a German job.
+
+The country names and the places that stand for them — a few dozen cities
+per market, not a gazetteer — are the two tables at the top of `country.js`.
+A board that starts printing a place neither table knows is kept, so the
+fix is a line in `COUNTRIES`.
+
 ## What matches what
 
 ```
@@ -323,8 +374,8 @@ before regions existed is a US profile.
 ### Saved profiles and the EU templates
 
 Settings → Profile → **Saved profiles** keeps a whole setup — prompt, master
-resume, fixed summary, resume style, region, country and applicant — under a
-name. **Load** fills the form and leaves it unsaved (**Save** applies it,
+resume, fixed summary, resume style, region, country, the country it bids in
+and applicant — under a name. **Load** fills the form and leaves it unsaved (**Save** applies it,
 **Revert** undoes it); **Save as** stores the form under the name and makes it
 the active profile in one step. The API key is never part of a named profile:
 **Load** keeps whatever key is typed.
@@ -336,7 +387,8 @@ Two templates ship with the extension, under `presets/`:
 - **EU · Data engineer** — data and big-data roles; headline "Senior Data
   Engineer".
 
-Both set Region EU, country Romania and the EU-1 style, and share one master
+Both set Region EU, country Romania, **Bid only in** Romania and the EU-1
+style, and share one master
 resume (`presets/eu-master-resume.txt`) and one fixed summary. To start:
 
 1. Settings → Profile → pick a template → **Load**.
@@ -1213,6 +1265,7 @@ to `0` — it is the only place the threshold appears.
 | File             | Role |
 |------------------|------|
 | `manifest.json`  | MV3 manifest: host permissions and content scripts for every board |
+| `country.js`     | Country only: the countries, the cities and the regions a job's place can name, and the rules the worker drops jobs anchored to another country by. Imported by `background.js`; never injected into a page |
 | `workplace.js`   | Remote only: the work-type labels every board's script collects, and the rules the worker drops hybrid and on-site jobs by. Loaded first in every board's tab, and imported by `background.js` |
 | `content.js`     | Selectors, extraction, MutationObserver, virtual-list scrolling |
 | `content-dice.js` | The same for dice.com: cards, later pages by fetch, the job page |

@@ -233,6 +233,14 @@ function addDetail(key, detail) {
     return;
   }
 
+  // Country only: remote, but remote inside somewhere else. Says the place it
+  // read and where it read it, so a wrong call can be spotted the same way.
+  if (detail.notCountry) {
+    li.classList.add("dropped");
+    li.appendChild(tag("job-note", notCountryNote(detail.notCountry)));
+    return;
+  }
+
   // The POST outcome is the thing you actually need to see at a glance, so it
   // sits on the row rather than inside the collapsed block.
   // Generation runs before the save, so its outcome is reported first.
@@ -351,6 +359,27 @@ function notRemoteNote({ workplace, via, text } = {}) {
   return `Not remote · ${kind}${where}${quote} · skipped`;
 }
 
+// "Not Romania · Germany per the location — “Berlin, Germany” · skipped".
+// The place is named rather than the country it stands for, so a city read as
+// the wrong country is visible at a glance.
+const COUNTRY_SOURCES = {
+  location: "the location",
+  title: "the title",
+  description: "the description"
+};
+
+function notCountryNote({ country, place, via, text } = {}) {
+  const said = String(text || "").replace(/\s+/g, " ").trim();
+  const named = String(place || "").trim();
+  const quote =
+    said && said.toLowerCase() !== named.toLowerCase()
+      ? ` — “${said.length > 80 ? `${said.slice(0, 79)}…` : said}”`
+      : "";
+  const where = COUNTRY_SOURCES[via] ? ` per ${COUNTRY_SOURCES[via]}` : "";
+  const shown = named ? named.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "another country";
+  return `Not ${country || "your country"} · ${shown}${where}${quote} · skipped`;
+}
+
 function tag(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -403,7 +432,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     queueEl.classList.toggle("warn", Boolean(s.collectorDown));
     const tally =
       `${s.visited} read · ${s.generated} written · ${s.saved} saved · ${s.skipped} filtered out` +
-      ` · ${s.notRemote || 0} not remote`;
+      ` · ${s.notRemote || 0} not remote · ${s.notCountry || 0} elsewhere`;
     // New cards wait for the collector rather than going through unchecked,
     // so this says why the list has stopped growing.
     queueEl.textContent = s.collectorDown
@@ -755,7 +784,7 @@ const APPLY_TEXT_FIELDS = [
 const PROFILE_CHECK_FIELDS = ["generatedAnswers", "attestation", "consentMarketing", "consentTalentPool"];
 const CHECK_DEFAULTS = { generatedAnswers: true, attestation: false, consentMarketing: false, consentTalentPool: false };
 const PROFILE_TEXT_FIELDS = [
-  "apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "applicant", ...QUALITY_FIELDS, ...APPLY_TEXT_FIELDS
+  "apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "onlyCountry", "applicant", ...QUALITY_FIELDS, ...APPLY_TEXT_FIELDS
 ];
 const PROFILE_FIELDS = [...PROFILE_TEXT_FIELDS, ...PROFILE_CHECK_FIELDS, "model", "resumeStyle", "region"];
 // Kept with the profile but not shown in the form: a Load sets them and a
@@ -1483,6 +1512,7 @@ const COUNT_LABELS = [
   ["accepted", "new"],
   ["duplicates", "already applied"],
   ["notRemote", "not remote"],
+  ["notCountry", "in another country"],
   ["generated", "written"],
   ["regenerated", "written again"],
   ["saved", "saved"],
