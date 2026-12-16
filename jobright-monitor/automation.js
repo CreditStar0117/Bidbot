@@ -378,6 +378,7 @@ export const RUN_COUNTS = [
   "accepted",
   "duplicates",
   "notRemote",
+  "notCountry",
   "generated",
   "regenerated",
   "saved",
