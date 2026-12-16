@@ -139,6 +139,59 @@ await test("a posting that only mentions other places is left alone", () => {
   }
 });
 
+// ---- strict: the posting must name the country -------------------------------
+
+const ONLY = (fields) => Country.verdict({ country: "Romania", strict: true, ...fields });
+
+await test("strict keeps a card that names the country", () => {
+  for (const location of ["Romania", "Bucharest, Romania", "Cluj-Napoca", "Timisoara, Romania"]) {
+    assert.equal(ONLY({ location }).allowed, true, location);
+  }
+  assert.equal(ONLY({ location: "Romania, Bulgaria, Poland" }).allowed, true);
+});
+
+await test("strict drops a region the country only belongs to", () => {
+  for (const location of ["Europe", "European Union", "EU", "EMEA", "CEE", "Anywhere", "Worldwide", "Balkans"]) {
+    const v = ONLY({ location });
+    assert.equal(v.allowed, false, location);
+    assert.equal(RO({ location }).allowed, true, `${location} is kept without strict`);
+  }
+  assert.equal(ONLY({ location: "Europe (Poland preferred)" }).allowed, false);
+});
+
+await test("strict drops another country, as before", () => {
+  for (const location of ["Poland", "Berlin, Germany", "London, United Kingdom"]) {
+    assert.equal(ONLY({ location }).allowed, false, location);
+  }
+});
+
+await test("strict still leaves a card that names no place alone", () => {
+  // The Romanian boards often print none; dropping them all would silence those boards.
+  for (const location of ["", "Remote", "Full-time"]) {
+    assert.equal(ONLY({ location }).allowed, null, JSON.stringify(location));
+  }
+});
+
+await test("strict: a region in the description rules a job out but never in", () => {
+  // Ruled out either way: the posting binds the holder somewhere else.
+  assert.equal(ONLY({ location: "Europe", description: "You must be based in Germany." }).allowed, false);
+  // A Bucharest job asking for EU work authorisation is not an EU-wide job:
+  // the sentence does not rule Romania out, so the card still speaks.
+  assert.equal(
+    ONLY({ location: "Bucharest, Romania", description: "You must be legally authorised to work in the EU." }).allowed,
+    true
+  );
+  // The same sentence on a Europe-wide card leaves nothing naming Romania.
+  assert.equal(ONLY({ location: "Europe", description: "You must be legally authorised to work in the EU." }).allowed, false);
+  // A sentence that names the country itself is enough.
+  assert.equal(ONLY({ location: "Europe", description: "You must be based in Romania." }).allowed, true);
+});
+
+await test("strict is off unless asked for", () => {
+  assert.equal(Country.verdict({ country: "Romania", location: "Europe" }).allowed, true);
+  assert.equal(Country.verdict({ country: "Romania", location: "Europe", strict: false }).allowed, true);
+});
+
 // ---- a real run's cards ------------------------------------------------------
 
 // Every location one FirstEngineer run printed, with how many cards carried
@@ -151,20 +204,23 @@ const RUN = [
   ["Cyprus", 1], ["Berlin, Germany", 1], ["Romania", 1], ["Malta", 1]
 ];
 
-await test("a real run's 50 cards come to 11 kept and 39 dropped", () => {
-  let kept = 0;
-  let dropped = 0;
-  let unknown = 0;
+const tally = (verdict) => {
+  const out = { kept: 0, dropped: 0, unknown: 0 };
   for (const [location, n] of RUN) {
-    const { allowed } = RO({ location });
-    if (allowed === true) kept += n;
-    else if (allowed === false) dropped += n;
-    else unknown += n;
+    const { allowed } = verdict({ location });
+    if (allowed === true) out.kept += n;
+    else if (allowed === false) out.dropped += n;
+    else out.unknown += n;
   }
-  assert.equal(kept, 11);
-  assert.equal(dropped, 39);
-  assert.equal(unknown, 0);
-  assert.equal(kept + dropped + unknown, 50);
+  return out;
+};
+
+await test("a real run's 50 cards come to 11 kept and 39 dropped", () => {
+  assert.deepEqual(tally(RO), { kept: 11, dropped: 39, unknown: 0 });
+});
+
+await test("strict, the same 50 cards come to 1 kept and 49 dropped", () => {
+  assert.deepEqual(tally(ONLY), { kept: 1, dropped: 49, unknown: 0 });
 });
 
 done();

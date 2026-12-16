@@ -483,6 +483,13 @@ const PROFILE_DEFAULTS = {
   // is what every profile did before this setting existed. See country.js.
   onlyCountry: "",
 
+  // How much of a region counts as that country. Off, a posting open to
+  // Europe, the EU or anywhere is kept, since someone in the country can
+  // take it — which is how most European remote roles are posted. On, the
+  // posting has to name the country itself, and a Europe-wide one is dropped
+  // with the rest. A far narrower bid; see country.js.
+  strictCountry: false,
+
   // Who this profile applies as, and the key the duplicate check is scoped to.
   // A company this applicant has already applied to is never fetched again,
   // while a different applicant still sees it as new. Blank is matched against
@@ -1145,14 +1152,17 @@ const Country = globalThis.BidbotCountry;
 
 // The profile a job will be written with decides the country, so a plan whose
 // steps route to different profiles filters each step by its own.
-const countryOf = async (job) => String((await profileForJob(job))?.onlyCountry || "").trim();
+const countryOf = async (job) => {
+  const profile = await profileForJob(job);
+  return { country: String(profile?.onlyCountry || "").trim(), strict: Boolean(profile?.strictCountry) };
+};
 
 const cardCountry = async (job) =>
-  Country.verdict({ country: await countryOf(job), location: job.location, title: job.title });
+  Country.verdict({ ...(await countryOf(job)), location: job.location, title: job.title });
 
 const postingCountry = async (job, detail) =>
   Country.verdict({
-    country: await countryOf(job),
+    ...(await countryOf(job)),
     location: job.location,
     title: job.title,
     description: detail.descriptionText
@@ -1161,6 +1171,7 @@ const postingCountry = async (job, detail) =>
 // What the panel shows for a job dropped for its country.
 const notCountryOf = (verdict) => ({
   country: verdict.country,
+  strict: verdict.strict,
   place: verdict.place,
   matched: verdict.matched,
   kind: verdict.kind,

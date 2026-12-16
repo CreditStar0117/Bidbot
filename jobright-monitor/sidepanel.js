@@ -368,7 +368,7 @@ const COUNTRY_SOURCES = {
   description: "the description"
 };
 
-function notCountryNote({ country, place, via, text } = {}) {
+function notCountryNote({ country, place, via, text, strict } = {}) {
   const said = String(text || "").replace(/\s+/g, " ").trim();
   const named = String(place || "").trim();
   const quote =
@@ -377,7 +377,10 @@ function notCountryNote({ country, place, via, text } = {}) {
       : "";
   const where = COUNTRY_SOURCES[via] ? ` per ${COUNTRY_SOURCES[via]}` : "";
   const shown = named ? named.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "another country";
-  return `Not ${country || "your country"} · ${shown}${where}${quote} · skipped`;
+  // Strict is the setting that drops a Europe-wide job, so the row says so:
+  // otherwise "Not Romania · Europe" reads like a mistake.
+  const why = strict && named && !/^[A-Z]/.test(named) ? ", not the country itself" : "";
+  return `Not ${country || "your country"} · ${shown}${where}${quote}${why} · skipped`;
 }
 
 function tag(className, text) {
@@ -781,8 +784,8 @@ const APPLY_TEXT_FIELDS = [
   "apRelocation", "apWorkMode", "apLanguages",
   "apGender", "apEthnicity", "apVeteran", "apDisability", "storedAnswers"
 ];
-const PROFILE_CHECK_FIELDS = ["generatedAnswers", "attestation", "consentMarketing", "consentTalentPool"];
-const CHECK_DEFAULTS = { generatedAnswers: true, attestation: false, consentMarketing: false, consentTalentPool: false };
+const PROFILE_CHECK_FIELDS = ["generatedAnswers", "attestation", "consentMarketing", "consentTalentPool", "strictCountry"];
+const CHECK_DEFAULTS = { generatedAnswers: true, attestation: false, consentMarketing: false, consentTalentPool: false, strictCountry: false };
 const PROFILE_TEXT_FIELDS = [
   "apiKey", "prompt", "masterResume", "fixedSummary", "countryName", "onlyCountry", "applicant", ...QUALITY_FIELDS, ...APPLY_TEXT_FIELDS
 ];

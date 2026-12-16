@@ -218,7 +218,13 @@
     return out;
   }
 
+  // Loose: the place leaves the country in. A region counts — "Europe" is
+  // open to a Romanian.
   const covers = (place, country) => place.countries === ANY || place.countries.includes(country);
+
+  // Strict: the place *is* the country. "Bucharest" and "Romania" are;
+  // "Europe", "EU" and "anywhere" are not, however much they include it.
+  const names = (place, country) => place.kind === "country" && place.countries[0] === country;
 
   // ==========================================================================
   // The title
@@ -293,23 +299,37 @@
   // `country` is the profile's — blank switches the whole rule off, which is
   // what every profile does until one is set.
   //
+  // `strict` is how much of a region counts. Off, a job is open to the
+  // country when any place it names leaves the country in, regions included:
+  // "Europe · Remote" is a job a Romanian can take, and most European remote
+  // roles are posted exactly that way. On, the posting has to name the
+  // country itself — "Romania", "Bucharest" — and a Europe-wide posting is
+  // dropped with the German ones. It is a far narrower bid: of the fifty
+  // cards one FirstEngineer run returned, eleven survive the first and one
+  // the second.
+  //
   // A sentence in the posting that binds where the holder must live settles
   // it on its own: a card filed under "Europe" whose description says the
   // person must be based in Germany is a German job, whatever the card said.
+  // Strict, such a sentence can still only rule a job out, never in on a
+  // region alone — "authorised to work in the EU" on a Bucharest job leaves
+  // the card to speak, rather than dropping it for saying EU.
   //
-  // Failing that, the places the card names decide, and one that covers the
-  // country wins among them: "Europe (Poland preferred)" is still open to a
-  // Romanian. Only when nothing on the card speaks for the country and
-  // something names another place is the job dropped. Nothing recognisable at
-  // all leaves it to the board's own search (allowed: null), as workplace.js
-  // does with remote.
+  // Failing that, the places the card names decide, and one that speaks for
+  // the country wins among them: "Europe (Poland preferred)" is kept loose
+  // and dropped strict, while "Romania, Bulgaria, Poland" is kept either way.
+  //
+  // Nothing recognisable at all leaves the job to the board's own search
+  // (allowed: null), as workplace.js does with remote — strict too. A card
+  // with no place cannot name the country, but dropping every such card
+  // would silence the Romanian boards, whose cards often carry none.
   // ==========================================================================
 
   // `place` is what to call the job's place in one word — the country a city
   // stands for ("Berlin" → Germany), or the region's own name. `matched` is
   // the word actually read, so a city filed under the wrong country shows.
-  function decide(seen, want) {
-    const open = seen.find((s) => covers(s, want));
+  function decide(seen, want, strict) {
+    const open = seen.find((s) => (strict ? names(s, want) : covers(s, want)));
     const found = open || seen[0];
     return {
       allowed: Boolean(open),
@@ -321,14 +341,21 @@
     };
   }
 
-  function verdict({ country = "", location = "", title = "", description = "" } = {}) {
+  function verdict({ country = "", location = "", title = "", description = "", strict = false } = {}) {
     const want = String(country || "").trim();
-    const none = { allowed: null, country: want || null, place: null, matched: null, kind: null, via: null, text: null };
+    const only = Boolean(strict);
+    const none = { allowed: null, country: want || null, strict: only, place: null, matched: null, kind: null, via: null, text: null };
     if (!want) return none;
 
     const bound = eligibility(description);
     if (bound) {
-      return { country: want, ...decide(bound.places.map((p) => ({ ...p, via: "description", text: bound.text })), want) };
+      const places = bound.places.map((p) => ({ ...p, via: "description", text: bound.text }));
+      // Ruled out: nothing the posting binds the holder to leaves this
+      // country in. True whichever mode this is.
+      if (!places.some((p) => covers(p, want))) return { country: want, strict: only, ...decide(places, want, only) };
+      // Not ruled out. Loose, that settles it. Strict, only a sentence that
+      // names the country itself does; otherwise the card still has to.
+      if (!only || places.some((p) => names(p, want))) return { country: want, strict: only, ...decide(places, want, false) };
     }
 
     const seen = [
@@ -336,13 +363,15 @@
       ...titlePlaces(title).map((p) => ({ ...p, via: "title", text: p.name }))
     ];
     if (!seen.length) return none;
-    return { country: want, ...decide(seen, want) };
+    return { country: want, strict: only, ...decide(seen, want, only) };
   }
 
   globalThis.BidbotCountry = {
     ANY,
     COUNTRIES,
     REGIONS,
+    covers,
+    names,
     placesIn,
     titlePlaces,
     eligibility,
