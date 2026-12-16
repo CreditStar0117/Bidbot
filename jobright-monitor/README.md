@@ -105,6 +105,22 @@ Settings → Profile → **Bid only in** takes a country name. Blank, which is
 how every profile starts, bids on every country, exactly as before. Both EU
 templates ship with Romania.
 
+Under it, **The posting must name the country itself** narrows it the rest of
+the way. Off, a job is kept whenever a place it names leaves the country in,
+regions included: *Europe · Remote* is a job someone in Bucharest can take,
+and most European remote roles are posted exactly that way. On, the posting
+has to say Romania, Bucharest or the like, and the Europe-wide ones are
+dropped with the German ones. That is a far narrower bid — of the fifty cards
+in that run, eleven survive it off and one survives it on — so turn it on only
+when you mean to apply nowhere else.
+
+| Card says | Off | On |
+| --- | --- | --- |
+| `Bucharest, Romania` | kept | kept |
+| `Europe`, `EU`, `EMEA`, `anywhere` | kept | dropped |
+| `Berlin, Germany`, `Poland` | dropped | dropped |
+| no place at all | kept | kept |
+
 With a country set, each job is checked twice, the way the remote rule is
 (`country.js`, imported by the worker — nothing is injected into a page):
 
@@ -130,12 +146,17 @@ What counts:
   preferred)" and "Romania, Bulgaria, Poland" are both kept.
 - **In a posting, a sentence that binds where the holder lives beats the
   card.** A card filed under "Europe" whose description says the person must
-  be based in Germany is a German job.
+  be based in Germany is a German job. With the strict box ticked such a
+  sentence can still only rule a job out, never in on a region alone: "you
+  must be authorised to work in the EU" on a Bucharest posting leaves the
+  card to speak rather than dropping it for saying EU.
 - **Only such sentences count in a description.** A Berlin headquarters,
   customers in the US or colleagues in Brazil say nothing about where the
   holder lives, and none of them drops a job.
 - **A job that names no place is kept** — it came from the board's own
-  search, the same benefit of the doubt the remote rule gives.
+  search, the same benefit of the doubt the remote rule gives. That holds
+  with the strict box ticked too: the Romanian boards often print no place
+  at all, and dropping every such card would silence them.
 - **A language is not a place**: "Java / JEE Software Engineer with German"
   is not a German job.
 
@@ -387,8 +408,8 @@ Two templates ship with the extension, under `presets/`:
 - **EU · Data engineer** — data and big-data roles; headline "Senior Data
   Engineer".
 
-Both set Region EU, country Romania, **Bid only in** Romania and the EU-1
-style, and share one master
+Both set Region EU, country Romania, **Bid only in** Romania (with the strict
+box off) and the EU-1 style, and share one master
 resume (`presets/eu-master-resume.txt`) and one fixed summary. To start:
 
 1. Settings → Profile → pick a template → **Load**.

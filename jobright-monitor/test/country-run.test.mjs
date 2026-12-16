@@ -17,6 +17,7 @@ net.openai = openaiReturning(modelAnswer());
 state.local.profile = { ...profile("EU"), apiKey: "sk-test" };
 state.local.savedProfiles = {
   "EU Romania": profile("EU", { onlyCountry: "Romania" }),
+  "EU Romania only": profile("EU", { onlyCountry: "Romania", strictCountry: true, applicant: "ana-only" }),
   "EU anywhere": profile("EU", { applicant: "ana-any" })
 };
 
@@ -78,6 +79,20 @@ await test("the dropped cards were never listed, read or written for", async () 
   const dropped = cards.filter((c) => !PLACES.find(([l]) => l === c.location)[1]).map((c) => c.title);
   for (const title of dropped) assert.equal(asked.has(title), false, title);
   assert.equal(asked.size, open);
+});
+
+await test("a strict profile drops the Europe-wide card too", async () => {
+  const pair = await runPlan("EU Romania only");
+  assert.equal(pair.cards, PLACES.length);
+  // "Europe" goes with the four other countries. The card that names no
+  // place at all is still kept, strict or not.
+  assert.equal(pair.notCountry, 5);
+  assert.equal(pair.accepted, 2);
+  // GET_STATE carries every run's list, so this run's cards are picked out
+  // by the keys it was just dealt.
+  const keys = new Set(cards.map((c) => c.key));
+  const listed = (await worker.call({ type: "GET_STATE" })).jobs.filter((j) => keys.has(j.key)).map((j) => j.location).sort();
+  assert.deepEqual(listed, ["Bucharest, Romania", "Remote"]);
 });
 
 await test("a profile with no country set bids on every card", async () => {

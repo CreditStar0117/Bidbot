@@ -343,6 +343,13 @@
           country; a job anchored elsewhere is dropped before its link is opened, while one that
           says Europe, the EU or anywhere is kept. Leave it blank to bid on every country.</p>
 
+        <label class="opt"><input id="strictCountry" type="checkbox">
+          The posting must name the country itself</label>
+        <p class="hint">Narrows it further: a job has to say Romania, Bucharest or the like.
+          Europe-wide and EU-wide remote roles are then dropped too, and most European remote
+          roles are posted that way — one EU run of 50 cards kept 11 without this and 1 with it.
+          A card that names no place at all is still kept either way.</p>
+
         <label class="field-label" for="applicant">Applicant</label>
         <input id="applicant" type="text" autocomplete="off" spellcheck="false"
                placeholder="e.g. Gaopeng Wang">
