@@ -1,7 +1,8 @@
-// The part every EU board's content script shares. Loaded first, then one
-// small adapter file per board (content-bestjobs.js, content-hipo.js, …) that
-// calls BidbotEuKit.run(adapter) — the manifest and background.js inject the
-// two together.
+// The part every EU board's content script shares — and the boards that serve
+// both markets the same way (Working Nomads, CodeMind Jobs). Loaded first,
+// then one small adapter file per board (content-bestjobs.js, content-hipo.js,
+// …) that calls BidbotEuKit.run(adapter) — the manifest and background.js
+// inject the two together.
 //
 // It answers the same messages as the US scripts (PING, START_STREAM,
 // STOP_STREAM, ACCEPTED, FORGET, SCRAPE_DETAIL) and streams JOB_FOUND, so
@@ -18,7 +19,13 @@
 //                    "Remote" tag), when it says anything
 //   detail           { selectors: [...], embedded: () => html,
 //                      workplace: () => labels } — where the description
-//                    sits on a posting page, and where its work type does
+//                    sits on a posting page, and where its work type does.
+//                    A selector may be a function returning the element, for
+//                    a page with no stable class to select it by; `dense:
+//                    false` turns off the last fallback, for a page where the
+//                    densest block is never the posting
+//   maxPages         optional: how many result pages a run may read, for a
+//                    board whose pages are small (MAX_PAGES otherwise)
 //
 // Only remote jobs are wanted: each board's search asks for them where it can,
 // and the worker drops a card or posting that says hybrid or on-site
@@ -191,7 +198,12 @@
   // block — which only counts once the page has had time to render.
   function findDescription(adapter, waitedMs) {
     for (const selector of adapter.detail?.selectors || []) {
-      const el = document.querySelector(selector);
+      let el = null;
+      try {
+        el = typeof selector === "function" ? selector() : document.querySelector(selector);
+      } catch {
+        el = null;
+      }
       if (longEnough(el)) return { el: el.cloneNode(true), via: "primary" };
     }
     const structured = structuredDescription();
@@ -205,7 +217,7 @@
     }
     if (longEnough(embedded)) return { el: embedded, via: "embedded" };
 
-    if (waitedMs >= DENSE_AFTER_MS) {
+    if (waitedMs >= DENSE_AFTER_MS && adapter.detail?.dense !== false) {
       const dense = densestBlock();
       if (longEnough(dense)) return { el: dense.cloneNode(true), via: "dense" };
     }
@@ -228,6 +240,10 @@
     let harvesting = false;
     let contextLost = false;
     let accepted = 0; // survivors of the collector's filter, per ACCEPTED
+    // The market this run bids in, from the profile (background.js). Every
+    // EU board is EU's; a board serving both is whichever the profile is.
+    let region = "EU";
+    const maxPages = adapter.maxPages || MAX_PAGES;
 
     // Fire-and-forget; a throw means this script outlived an extension reload.
     function post(message) {
@@ -271,7 +287,7 @@
       return {
         index: found.size + 1,
         source: adapter.key,
-        region: "EU",
+        region,
         title,
         company: company || null,
         href,
@@ -291,15 +307,19 @@
 
       const search = String(options.searchTitle || "").trim() || DEFAULT_SEARCH_TITLE;
       const matches = titleMatcher(search);
+      region = options.region === "US" ? "US" : "EU";
       const ctx = {
         search,
         // The country this profile bids in, when it sets one (country.js).
         // A board organised by country opens the right list with it; the
         // per-job rule in the worker still decides every card either way.
         country: String(options.country || "").trim(),
+        // The profile's market. Only a board serving both has a use for it:
+        // with no country set, it says which part of the world to read.
+        region,
         autoScroll: options.autoScroll !== false,
         active,
-        maxPages: MAX_PAGES,
+        maxPages,
         sleep
       };
 
@@ -326,7 +346,7 @@
           status({ page });
 
           dry = matched ? 0 : dry + 1;
-          if (!fresh || dry >= MAX_DRY_PAGES || !ctx.autoScroll || page >= MAX_PAGES || !active()) break;
+          if (!fresh || dry >= MAX_DRY_PAGES || !ctx.autoScroll || page >= maxPages || !active()) break;
           await sleep(PAGE_GAP_MS);
           if (!active()) break;
         }
