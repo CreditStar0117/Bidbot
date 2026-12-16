@@ -4307,10 +4307,12 @@ async function startFeed(options) {
   const tabId = await openFeedTab(source);
   const reply = await tell(tabId, { type: "START_STREAM", options }, source.script);
 
-  // Anything left over from a previous Stop resumes now.
+  // Anything left over from a previous Stop resumes now. Both are started,
+  // not awaited — a Start answers the panel as soon as the tab is streaming,
+  // and the queues run on past it.
   tellFeed({ type: "ACCEPTED", count: feedAcceptedCount() });
-  drainChecks();
-  if (visitEnabled) drain();
+  detached("the candidate filter", drainChecks());
+  if (visitEnabled) detached("the visit queue", drain());
 
   return { ok: true, tabId, visitEnabled, saveEnabled, endpoint: SAVE_ENDPOINT, ...reply };
 }
