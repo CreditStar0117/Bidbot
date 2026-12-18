@@ -88,9 +88,12 @@
 
         <!-- Every board but Jobright searches by a typed keyword; Jobright's
              feed is personalized and takes no search term, so this stays
-             hidden for it. -->
-        <input id="searchTitle" type="text" class="search-title" aria-label="Job title to search"
-               placeholder="e.g. Java Engineer" autocomplete="off" spellcheck="false" hidden>
+             hidden for it. Several titles, separated by commas, are searched
+             one after the other. -->
+        <input id="searchTitle" type="text" class="search-title" aria-label="Job titles to search, separated by commas"
+               placeholder="e.g. Software Engineer, Full Stack Engineer, Java Engineer, .NET Engineer"
+               title="Separate several titles with commas: each is searched in turn, up to 10"
+               autocomplete="off" spellcheck="false" hidden>
 
         <div class="controls">
           <button id="start" class="primary">Start</button>
