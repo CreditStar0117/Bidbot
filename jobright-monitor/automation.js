@@ -161,6 +161,43 @@ export function validatePlan(plan, { sources, profiles, routing }) {
   return errors;
 }
 
+// The titles typed into the panel's search field. "Software Engineer, Java
+// Engineer" is two searches: commas, semicolons and new lines separate them,
+// and the same title twice, in any case, is searched once.
+export function splitSearchTitles(input) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of [].concat(input ?? []).flatMap((t) => String(t ?? "").split(/[\n,;]+/))) {
+    const title = raw.replace(/\s+/g, " ").trim();
+    if (!title || seen.has(title.toLowerCase())) continue;
+    seen.add(title.toLowerCase());
+    out.push(title);
+  }
+  return out;
+}
+
+// A Start with several titles runs as a plan of its own that is never saved:
+// one step per title on the board picked, so each title gets the list a
+// single Start gets. Written with the active profile (profile null), and
+// never applied to.
+export function titlesPlan({ source, boardName = null, titles }) {
+  return {
+    id: null,
+    name: `${boardName || source} · ${titles.length} titles`,
+    enabled: false,
+    adhoc: true,
+    steps: titles.map((title) => ({
+      source,
+      titles: [title],
+      profile: null,
+      route: false,
+      cap: DEFAULT_STEP_CAP,
+      apply: false
+    })),
+    schedule: { days: [], times: [] }
+  };
+}
+
 // The plan as the runs it is made of: every (step, title) pair, in order. A
 // step on a board with no search (Jobright) is one pair with no title.
 export function planPairs(plan) {

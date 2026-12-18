@@ -27,9 +27,13 @@ let sawStaleClass = false;
 // keeps draining after the stream itself has finished.
 let feedRunning = false;
 let queueRunning = false;
+// A Start with several titles: each title is searched in turn, and between
+// two of them neither the board nor the queue is running. Holds the search
+// now on ("Java Engineer — search 2 of 4"), or "" for none.
+let titlesRunning = "";
 
 function syncButtons() {
-  const active = feedRunning || queueRunning;
+  const active = feedRunning || queueRunning || Boolean(titlesRunning);
   // Start also waits on a job board that can actually be fetched from.
   startEl.disabled = active || !SUPPORTED_SOURCES.has(jobSource);
   stopEl.disabled = !active;
@@ -470,21 +474,41 @@ chrome.runtime.onMessage.addListener((msg) => {
     return false;
   }
 
+  // A Start with several titles (or a plan) moved on to its next search, or
+  // ended. Followed even when this panel was opened mid-run.
+  if (msg?.type === "PLAN_PROGRESS") {
+    titlesRunning = `${msg.title || "search"} — search ${msg.index + 1} of ${msg.pairs}`;
+    setStatus(`${titlesRunning} · opening the board…`, "live");
+    syncButtons();
+    return false;
+  }
+  if (msg?.type === "RUN_ENDED" && titlesRunning && msg.record?.kind === "plan") {
+    titlesRunning = "";
+    syncButtons();
+    const outcome = msg.record?.outcome === "stopped" ? "Stopped" : "Done";
+    setStatus(`${outcome} · every title searched`);
+    return false;
+  }
+
   if (msg?.type === "FEED_STATUS") {
     const s = msg.status;
     setRunning(s.streaming);
+    // Which of several titles these counts are for.
+    const on = titlesRunning ? `${titlesRunning} · ` : "";
 
     if (s.signedOut) {
       setStatus("No cards — you are probably signed out of jobright.ai.", "err");
     } else if (s.streaming && !s.onRecommendPage) {
       setStatus("That tab left the job list.", "err");
     } else if (s.atLimit) {
-      setStatus(`${s.accepted} new · limit reached, no more scrolling`);
+      setStatus(`${on}${s.accepted} new · limit reached, no more scrolling`);
     } else if (s.harvesting) {
-      setStatus(`Scrolling the list… ${s.accepted} new of ${s.limit}`, "live");
+      setStatus(`${on}Scrolling the list… ${s.accepted} new of ${s.limit}`, "live");
     } else if (s.streaming) {
       const tail = sawStaleClass ? " · class hash changed, prefix match held" : "";
-      setStatus(`Watching for new cards · ${s.accepted} new of ${s.total} seen${tail}`, "live");
+      setStatus(`${on}Watching for new cards · ${s.accepted} new of ${s.total} seen${tail}`, "live");
+    } else if (titlesRunning) {
+      setStatus(`${on}${s.accepted} new of ${s.total} seen · writing their resumes before the next title`, "live");
     } else {
       setStatus(`Stopped · ${s.accepted} new of ${s.total} seen`);
     }
@@ -518,6 +542,13 @@ startEl.addEventListener("click", async () => {
   if (!reply.ok) {
     setRunning(false);
     setStatus(`Error: ${reply.error}`, "err");
+    return;
+  }
+  // Several titles: searched one after the other, each its own list.
+  if (reply.titles?.length > 1) {
+    titlesRunning = `${reply.titles[0]} — search 1 of ${reply.titles.length}`;
+    setStatus(`${titlesRunning} · opening the board…`, "live");
+    syncButtons();
   }
 });
 
@@ -528,6 +559,7 @@ startEl.addEventListener("click", async () => {
 stopEl.addEventListener("click", async () => {
   feedRunning = false;
   queueRunning = false;
+  titlesRunning = "";
   syncButtons();
   setStatus("Stopping…");
 

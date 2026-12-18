@@ -240,6 +240,22 @@ Jobright (everything above), Dice, Glassdoor, Built In, Jobgether, Himalayas
 or Greenhouse. Monster is listed but has no fetcher yet, so Start stays off
 for it. Every board but Jobright searches by the title typed under the select.
 
+**Several titles at once.** Separate them with commas — `Software Engineer,
+Full Stack Engineer, Java Engineer, .NET Engineer` — and Start searches each
+in turn on the board picked, up to ten, the same title twice only once. Each
+title gets the list a single Start gets: its board is read, its new jobs are
+written and saved, and only then does the next title's search open. The
+status line says which search is on (*Java Engineer — search 2 of 4*), and
+Stop ends the run before its next title.
+
+Under the hood the titles run as a plan nobody saved, one step per title: the
+active profile writes every resume (its template too), the checkboxes under
+Start apply, and nothing is ever applied to. Being a plan, it gets what a
+plan gets: retries, the quality gate (an answer that breaks the profile's
+rules is written once more, then held for review), a desktop notification at
+the end, and one entry per title in the run history. One title is a run from
+the panel, as before.
+
 With Dice, Start opens a fixed search (`DICE_SEARCH_URL` in `background.js`:
 full-time, remote, United States, "data engineer") and `content-dice.js` reads
 it. Everything after the list (the duplicate filter, the visit queue, the

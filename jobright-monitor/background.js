@@ -3740,6 +3740,29 @@ async function startPlan(planId, { slot = null, manual = false } = {}) {
     }
   }
 
+  return launchPlan(plan, { slot, manual, routing });
+}
+
+// A Start with several titles (Auto.titlesPlan): a plan nobody saved, with
+// one step per title, the active profile and Apply off. The panel's own
+// checkboxes go with it, where a saved plan always scrolls, opens and saves.
+async function startTitles({ source, titles, options }) {
+  // A new Start closes whatever the last one left open.
+  if (await getRecord()) await closeRecord("done");
+  const profile = await getProfile();
+  const plan = Auto.titlesPlan({ source, boardName: SOURCES[source]?.name, titles });
+  return launchPlan(plan, {
+    manual: true,
+    profileLabel: profile.applicant || "active profile",
+    options: {
+      autoScroll: options?.autoScroll !== false,
+      visitJobs: options?.visitJobs !== false,
+      saveJobs: options?.saveJobs !== false
+    }
+  });
+}
+
+async function launchPlan(plan, { slot = null, manual = false, routing = {}, options = null, profileLabel = null } = {}) {
   const pairs = Auto.planPairs(plan);
   const record = await openRecord({
     kind: "plan",
@@ -3754,7 +3777,7 @@ async function startPlan(planId, { slot = null, manual = false } = {}) {
         source: step.source,
         board: SOURCES[step.source]?.name || step.source,
         title: p.title,
-        profile: step.route ? "route by title" : step.profile
+        profile: step.route ? "route by title" : step.profile || profileLabel || "active profile"
       };
     })
   });
@@ -3767,6 +3790,9 @@ async function startPlan(planId, { slot = null, manual = false } = {}) {
     routing,
     slot,
     manual,
+    // The panel's checkboxes, for a Start with several titles; null for a
+    // saved plan, which always scrolls, opens and saves.
+    options,
     pairs,
     index: -1,
     harvested: false,
@@ -3828,7 +3854,8 @@ async function pumpOnce() {
     if (!queuesIdle()) return;
     const idle = Date.now() - run.lastFeedAt >= PAIR_IDLE_MS;
     if (!run.harvested && !idle) return;
-    if (await ownedJobsOwed(run.recordId, run.index)) return;
+    // With "Open each job" off nothing is ever read, so nothing is owed.
+    if (run.options?.visitJobs !== false && (await ownedJobsOwed(run.recordId, run.index))) return;
     await notePair(run.index, {
       endedAt: Date.now(),
       ...(run.harvested ? {} : { note: "the board stopped reporting — ended after 10 minutes without word" })
@@ -3869,17 +3896,20 @@ async function pumpOnce() {
   acceptedCount = run.stepAccepted[pair.step] || 0;
   await setPlanRun(run);
   await notePair(next, { startedAt: Date.now() });
+  // The panel says which search is on.
+  broadcast({ type: "PLAN_PROGRESS", planName: run.planName, index: next, pairs: run.pairs.length, title: pair.title });
 
+  const opts = run.options || {};
   try {
     const reply = await startFeed({
       source: step.source,
       // The step's own profile, for its country and market; a routed step
-      // has none.
+      // has none, and a Start with several titles writes with the active one.
       profileName: step.route ? null : step.profile || null,
       searchTitle: pair.title,
-      autoScroll: true,
-      visitJobs: true,
-      saveJobs: true
+      autoScroll: opts.autoScroll ?? true,
+      visitJobs: opts.visitJobs ?? true,
+      saveJobs: opts.saveJobs ?? true
     });
     run.feedTabId = reply.tabId ?? null;
     await setPlanRun(run);
@@ -4518,8 +4548,20 @@ async function handle(msg) {
         };
       }
 
-      await openAttendedRun({ source: sourceKey, searchTitle: msg.options?.searchTitle || "" });
-      return startFeed({ ...msg.options, source: sourceKey });
+      // "Software Engineer, Java Engineer" is two searches, run one after
+      // the other as a plan of their own; one title is a run like any other.
+      const titles = Auto.splitSearchTitles(msg.options?.searchTitles ?? msg.options?.searchTitle);
+      if (titles.length > Auto.MAX_TITLES) {
+        return { ok: false, error: `at most ${Auto.MAX_TITLES} titles at once — ${titles.length} were typed` };
+      }
+      if (titles.length > 1 && sourceUrl(sourceKey, "x") !== null) {
+        const started = await startTitles({ source: sourceKey, titles, options: msg.options });
+        return { ...started, titles };
+      }
+
+      const searchTitle = titles[0] || "";
+      await openAttendedRun({ source: sourceKey, searchTitle });
+      return startFeed({ ...msg.options, searchTitle, source: sourceKey });
     }
 
     // Everything in flight, at once: the feed tab's observer and scroll
