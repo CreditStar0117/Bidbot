@@ -392,9 +392,9 @@ function notCountryNote({ country, place, via, text, strict } = {}) {
       : "";
   const where = COUNTRY_SOURCES[via] ? ` per ${COUNTRY_SOURCES[via]}` : "";
   const shown = named ? named.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "another country";
-  // Strict is the setting that drops a Europe-wide job, so the row says so:
-  // otherwise "Not Romania · Europe" reads like a mistake.
-  const why = strict && named && !/^[A-Z]/.test(named) ? ", not the country itself" : "";
+  // Strict is the setting that drops a worldwide job, so the row says so:
+  // otherwise "Not Romania · Worldwide" reads like a mistake.
+  const why = strict && named && !/^[A-Z]/.test(named) ? `, only ${country || "the country"} or Europe-wide` : "";
   return `Not ${country || "your country"} · ${shown}${where}${quote}${why} · skipped`;
 }
 

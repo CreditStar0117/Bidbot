@@ -305,6 +305,32 @@ await test("Working Nomads: a US profile asks for the USA, its halves, North Ame
   assert.ok(jobs.every((j) => j.region === "US"), JSON.stringify(jobs.map((j) => j.region)));
 });
 
+// ---- BestJobs -----------------------------------------------------------------
+//
+// test/fixtures/boards/bestjobs-search.json is five items from real replies to
+// the adapter's query for "Software Engineer" in Romania (December 2026),
+// trimmed to the fields it reads. Two of them are micro1.ai reposts: an empty
+// companyName and no employerId.
+
+await test("BestJobs: a job with no employer is not streamed", async () => {
+  const jobs = await harvest(await browser.newPage("/test/fixtures/boards/workremotely-romania.html"), {
+    scripts: ["workplace.js", "pagecheck.js", "content-eu-kit.js", "content-bestjobs.js"],
+    options: { searchTitle: "Software Engineer", autoScroll: false },
+    routes: { "/api/proxy/v2/jobs": "/test/fixtures/boards/bestjobs-search.json" }
+  });
+  assert.deepEqual(
+    jobs.map((j) => [j.title, j.company]),
+    [
+      ["Software Engineer Frontend - React", "Uvation"],
+      [".NET Software Engineer", "Wizeline"],
+      ["IT Software Engineer (Mainframe) Romania", "Nelnet"]
+    ],
+    "the two reposts with no company should be left out"
+  );
+  assert.match(jobs[0].href, /\/en\/job\/software-engineer-frontend-react$/);
+  assert.equal(jobs[0].source, "bestjobs");
+});
+
 // ---- CodeMind Jobs -----------------------------------------------------------
 //
 // Its lists are served as plain HTML at the address the app shows them at,

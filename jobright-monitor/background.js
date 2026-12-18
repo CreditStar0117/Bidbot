@@ -645,9 +645,9 @@ const PROFILE_DEFAULTS = {
 
   // How much of a region counts as that country. Off, a posting open to
   // Europe, the EU or anywhere is kept, since someone in the country can
-  // take it — which is how most European remote roles are posted. On, the
-  // posting has to name the country itself, and a Europe-wide one is dropped
-  // with the rest. A far narrower bid; see country.js.
+  // take it. On, only the country itself or a region it is part of short of
+  // the world (Europe, the EU, EMEA, CEE) counts: worldwide-only postings are
+  // dropped with the ones in other countries. See country.js.
   strictCountry: false,
 
   // Who this profile applies as, and the key the duplicate check is scoped to.
@@ -1471,6 +1471,17 @@ async function drainChecks() {
         notCountryCount++;
         await note(job, "notCountry");
         console.log(`[jobright] not ${where.country} (${where.via} "${where.text}"): ${job.title} — ${job.company || "?"}`);
+        queueStatus();
+        continue;
+      }
+
+      // No company on the card. The collector requires one for both the
+      // duplicate check and the save, so with saving on, a resume for this
+      // job would be written and then refused. It is dropped here, before
+      // anything is spent on it.
+      if (saveEnabled && !companyKey(job.company)) {
+        await note(job, "failed", "no company on the posting, so it cannot be saved");
+        console.log(`[jobright] no company: ${job.title} — ${job.href}`);
         queueStatus();
         continue;
       }
