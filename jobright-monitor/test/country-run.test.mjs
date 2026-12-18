@@ -23,10 +23,12 @@ state.local.savedProfiles = {
 
 const worker = await loadWorker(state);
 
-// The locations one FirstEngineer run printed, one card each.
+// The locations one FirstEngineer run printed, one card each, and one
+// worldwide card.
 const PLACES = [
   ["Bucharest, Romania", true],
   ["Europe", true],
+  ["Worldwide", true],
   ["Remote", true],
   ["Berlin, Germany", false],
   ["London, United Kingdom", false],
@@ -81,18 +83,18 @@ await test("the dropped cards were never listed, read or written for", async () 
   assert.equal(asked.size, open);
 });
 
-await test("a strict profile drops the Europe-wide card too", async () => {
+await test("a strict profile keeps Romania and Europe, and drops the worldwide card", async () => {
   const pair = await runPlan("EU Romania only");
   assert.equal(pair.cards, PLACES.length);
-  // "Europe" goes with the four other countries. The card that names no
+  // "Worldwide" goes with the four other countries. The card that names no
   // place at all is still kept, strict or not.
   assert.equal(pair.notCountry, 5);
-  assert.equal(pair.accepted, 2);
+  assert.equal(pair.accepted, 3);
   // GET_STATE carries every run's list, so this run's cards are picked out
   // by the keys it was just dealt.
   const keys = new Set(cards.map((c) => c.key));
   const listed = (await worker.call({ type: "GET_STATE" })).jobs.filter((j) => keys.has(j.key)).map((j) => j.location).sort();
-  assert.deepEqual(listed, ["Bucharest, Romania", "Remote"]);
+  assert.deepEqual(listed, ["Bucharest, Romania", "Europe", "Remote"]);
 });
 
 await test("a profile with no country set bids on every card", async () => {

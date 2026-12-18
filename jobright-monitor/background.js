@@ -645,9 +645,9 @@ const PROFILE_DEFAULTS = {
 
   // How much of a region counts as that country. Off, a posting open to
   // Europe, the EU or anywhere is kept, since someone in the country can
-  // take it — which is how most European remote roles are posted. On, the
-  // posting has to name the country itself, and a Europe-wide one is dropped
-  // with the rest. A far narrower bid; see country.js.
+  // take it. On, only the country itself or a region it is part of short of
+  // the world (Europe, the EU, EMEA, CEE) counts: worldwide-only postings are
+  // dropped with the ones in other countries. See country.js.
   strictCountry: false,
 
   // Who this profile applies as, and the key the duplicate check is scoped to.

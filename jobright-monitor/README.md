@@ -113,21 +113,22 @@ Settings → Profile → **Bid only in** takes a country name. Blank, which is
 how every profile starts, bids on every country, exactly as before. Both EU
 templates ship with Romania.
 
-Under it, **The posting must name the country itself** narrows it the rest of
-the way. Off, a job is kept whenever a place it names leaves the country in,
-regions included: *Europe · Remote* is a job someone in Bucharest can take,
-and most European remote roles are posted exactly that way. On, the posting
-has to say Romania, Bucharest or the like, and the Europe-wide ones are
-dropped with the German ones. That is a far narrower bid — of the fifty cards
-in that run, eleven survive it off and one survives it on — so turn it on only
-when you mean to apply nowhere else.
+Under it, **Only the country and Europe-wide jobs** narrows it further. Off,
+a job is kept whenever a place it names leaves the country in, the whole
+world included: *Europe · Remote* and *Worldwide* are jobs someone in
+Bucharest can take. On, the job has to be in the country itself (Romania,
+Bucharest) or open across a region the country is part of (Europe, the EU,
+the EEA, EMEA, CEE), and the worldwide-only ones are dropped with the German
+ones.
 
 | Card says | Off | On |
 | --- | --- | --- |
 | `Bucharest, Romania` | kept | kept |
-| `Europe`, `EU`, `EMEA`, `anywhere` | kept | dropped |
-| `Berlin, Germany`, `Poland` | dropped | dropped |
-| no place at all | kept | kept |
+| `Europe`, `EU`, `EEA`, `EMEA`, `CEE` | kept | kept |
+| `anywhere`, `worldwide` | kept | dropped |
+| `Berlin, Germany`, `Poland`, `United Kingdom` | dropped | dropped |
+| no place, and the posting says `Location: Remote UK` | dropped | dropped |
+| no place anywhere | kept | kept |
 
 With a country set, each job is checked twice, the way the remote rule is
 (`country.js`, imported by the worker — nothing is injected into a page):
@@ -142,14 +143,18 @@ With a country set, each job is checked twice, the way the remote rule is
   Poland", "we can only hire in the Netherlands", "residents of Spain only",
   "you must have the right to work in Ireland". The row says why, e.g.
   *Not Romania · Germany per the description — "must be based in germany" ·
-  skipped*, and no resume is written or sent.
+  skipped*, and no resume is written or sent. When the card named no place,
+  the posting's own statement of where the job is counts too: "Location:
+  Remote UK", "Warsaw, Poland (Remote)", "Remote (Europe)", "This role is
+  based in London", "Locație: București".
 
 What counts:
 
 - **A region the country belongs to is open to it.** "Europe", "European
-  Union", "EU", "EEA", "EMEA", "CEE", "Eastern Europe", "Balkans",
-  "anywhere" and "worldwide" all keep a Romanian job. "Nordics", "DACH",
-  "Benelux", "Baltics", "Western Europe", "LATAM" and "APAC" do not.
+  Union", "EU", "EEA", "EMEA", "CEE", "Eastern Europe" and "Balkans" keep a
+  Romanian job; "anywhere" and "worldwide" do too, unless the strict box is
+  ticked. "Nordics", "DACH", "Benelux", "Baltics", "Western Europe", "LATAM"
+  and "APAC" do not.
 - **On a card, the country wins over the places beside it.** "Europe (Poland
   preferred)" and "Romania, Bulgaria, Poland" are both kept.
 - **In a posting, a sentence that binds where the holder lives beats the
@@ -158,11 +163,14 @@ What counts:
   sentence can still only rule a job out, never in on a region alone: "you
   must be authorised to work in the EU" on a Bucharest posting leaves the
   card to speak rather than dropping it for saying EU.
-- **Only such sentences count in a description.** A Berlin headquarters,
-  customers in the US or colleagues in Brazil say nothing about where the
-  holder lives, and none of them drops a job.
-- **A job that names no place is kept** — it came from the board's own
-  search, the same benefit of the doubt the remote rule gives. That holds
+- **Only such sentences, and a location line, count in a description.** A
+  Berlin headquarters, customers in the US or colleagues in Brazil say
+  nothing about where the holder lives, and none of them drops a job. An
+  unlabelled phrase such as "Remote (…)" counts only when it is nearly all
+  places, so "remote (with trips to Berlin)" says nothing. The card's own
+  place, when it has one, comes before the location line.
+- **A job that names no place anywhere is kept** — it came from the board's
+  own search, the same benefit of the doubt the remote rule gives. That holds
   with the strict box ticked too: the Romanian boards often print no place
   at all, and dropping every such card would silence them.
 - **A language is not a place**: "Java / JEE Software Engineer with German"

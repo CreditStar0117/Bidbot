@@ -139,7 +139,7 @@ await test("a posting that only mentions other places is left alone", () => {
   }
 });
 
-// ---- strict: the posting must name the country -------------------------------
+// ---- strict: the country, or a region it is part of short of the world --------
 
 const ONLY = (fields) => Country.verdict({ country: "Romania", strict: true, ...fields });
 
@@ -150,13 +150,24 @@ await test("strict keeps a card that names the country", () => {
   assert.equal(ONLY({ location: "Romania, Bulgaria, Poland" }).allowed, true);
 });
 
-await test("strict drops a region the country only belongs to", () => {
-  for (const location of ["Europe", "European Union", "EU", "EMEA", "CEE", "Anywhere", "Worldwide", "Balkans"]) {
-    const v = ONLY({ location });
-    assert.equal(v.allowed, false, location);
+await test("strict keeps Europe and the EU, the regions the country is part of", () => {
+  for (const location of ["Europe", "European Union", "EU", "EEA", "EMEA", "CEE", "Eastern Europe", "Balkans", "Remote - Europe"]) {
+    assert.equal(ONLY({ location }).allowed, true, location);
+  }
+  assert.equal(ONLY({ location: "Europe (Poland preferred)" }).allowed, true);
+  assert.equal(ONLY({ location: "Germany, Europe" }).allowed, true);
+});
+
+await test("strict drops the whole world, and regions the country is not in", () => {
+  for (const location of ["Anywhere", "Worldwide", "Global"]) {
+    assert.equal(ONLY({ location }).allowed, false, location);
     assert.equal(RO({ location }).allowed, true, `${location} is kept without strict`);
   }
-  assert.equal(ONLY({ location: "Europe (Poland preferred)" }).allowed, false);
+  for (const location of ["DACH", "Nordics", "Western Europe", "Benelux", "UK", "North America"]) {
+    assert.equal(ONLY({ location }).allowed, false, location);
+  }
+  // A worldwide card that also says Europe is open across Europe.
+  assert.equal(ONLY({ location: "Worldwide, Europe" }).allowed, true);
 });
 
 await test("strict drops another country, as before", () => {
@@ -175,16 +186,62 @@ await test("strict still leaves a card that names no place alone", () => {
 await test("strict: a region in the description rules a job out but never in", () => {
   // Ruled out either way: the posting binds the holder somewhere else.
   assert.equal(ONLY({ location: "Europe", description: "You must be based in Germany." }).allowed, false);
-  // A Bucharest job asking for EU work authorisation is not an EU-wide job:
-  // the sentence does not rule Romania out, so the card still speaks.
-  assert.equal(
-    ONLY({ location: "Bucharest, Romania", description: "You must be legally authorised to work in the EU." }).allowed,
-    true
-  );
-  // The same sentence on a Europe-wide card leaves nothing naming Romania.
-  assert.equal(ONLY({ location: "Europe", description: "You must be legally authorised to work in the EU." }).allowed, false);
+  // EU work authorisation is asked of jobs in every EU country: the sentence
+  // does not rule Romania out, so the card still speaks.
+  const EU_PERMIT = "You must be legally authorised to work in the EU.";
+  assert.equal(ONLY({ location: "Bucharest, Romania", description: EU_PERMIT }).allowed, true);
+  assert.equal(ONLY({ location: "Europe", description: EU_PERMIT }).allowed, true);
+  assert.equal(ONLY({ location: "Berlin, Germany", description: EU_PERMIT }).allowed, false);
   // A sentence that names the country itself is enough.
-  assert.equal(ONLY({ location: "Europe", description: "You must be based in Romania." }).allowed, true);
+  assert.equal(ONLY({ location: "Germany", description: "You must be based in Romania." }).allowed, true);
+});
+
+// ---- the posting's own statement of where the job is --------------------------
+
+await test("a card with no place is judged by the posting's location line", () => {
+  // Statements taken from saved postings.
+  const dropped = [
+    "Senior Software Engineer\nLocation: UK (remote)\nAbout us",
+    "Future Publishing · Cardiff, United Kingdom (Remote) · Full-time",
+    "Uni Systems · Warsaw, Poland (Remote) · Full-time",
+    "Location: Portugal | 100% remote | no travel required",
+    "This is a remote based role within the UK.",
+    "We are hiring. Remote - Germany.",
+    "Remote (Poland)"
+  ];
+  for (const description of dropped) {
+    for (const strict of [false, true]) {
+      const v = Country.verdict({ country: "Romania", strict, location: "Remote", description });
+      assert.equal(v.allowed, false, `${JSON.stringify(description)} strict=${strict}`);
+      assert.equal(v.via, "description");
+    }
+  }
+  const kept = [
+    "Location: Remote (Europe)\nWhat makes us unique",
+    "Covergo · Romania (Remote) · Full-time",
+    "Locație: București",
+    "Location: fully remote, EU timezone (CET ±2h)",
+    "This role is based in Cluj-Napoca."
+  ];
+  for (const description of kept) {
+    assert.equal(ONLY({ location: "Remote", description }).allowed, true, JSON.stringify(description));
+  }
+});
+
+await test("only a phrase that is nearly all places counts, and the card comes first", () => {
+  const none = [
+    "We are a remote-first global company.",
+    "Fully remote (with quarterly trips to our Berlin office).",
+    "Headquartered in Berlin, Germany, we serve customers worldwide.",
+    "Remote, but you will meet the team in London twice a year."
+  ];
+  for (const description of none) {
+    assert.equal(ONLY({ location: "Remote", description }).allowed, null, JSON.stringify(description));
+  }
+  // The card's own place wins over the posting's location line.
+  assert.equal(ONLY({ location: "Europe", description: "Location: Warsaw, Poland" }).allowed, true);
+  // Read only once the posting is open: the card alone says nothing.
+  assert.equal(ONLY({ location: "Remote" }).allowed, null);
 });
 
 await test("strict is off unless asked for", () => {
@@ -219,8 +276,8 @@ await test("a real run's 50 cards come to 11 kept and 39 dropped", () => {
   assert.deepEqual(tally(RO), { kept: 11, dropped: 39, unknown: 0 });
 });
 
-await test("strict, the same 50 cards come to 1 kept and 49 dropped", () => {
-  assert.deepEqual(tally(ONLY), { kept: 1, dropped: 49, unknown: 0 });
+await test("strict, the same 50 cards come to the same 11 kept: Romania and Europe", () => {
+  assert.deepEqual(tally(ONLY), { kept: 11, dropped: 39, unknown: 0 });
 });
 
 done();
