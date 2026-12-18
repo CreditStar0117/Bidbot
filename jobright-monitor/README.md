@@ -28,7 +28,9 @@ board — see [Remote only](#remote-only).
    candidate, not yet a caught item: `/get-item` is asked about it by company
    and title, and one the collector already holds is dropped outright — never
    listed, never stored, never opened. **The list holds only jobs that are new
-   to the collector.**
+   to the collector.** With saving on, a card with no company is dropped here
+   too, and the run notes it as failed: the collector needs a company for the
+   check and for the save, so no resume is written for it.
 5. **Visits each survivor.** Opened in its own tab, switched to, and read. If
    the posting's origin links to `https://www.linkedin.com` the tab is closed
    and the job is dropped; otherwise the description block is read out. A
@@ -369,7 +371,7 @@ boards, all searched by the job title typed under the picker:
 
 | Board | What is read | Postings |
 |---|---|---|
-| BestJobs (Romania) | its JSON API, 24 a page, by cursor (`location[]=romania`); the cards the page embeds if the API does not answer. No remote filter: each card's `workMode` is checked | `.job-description`; work mode from `job.remote` / `job.partialRemote` |
+| BestJobs (Romania) | its JSON API, 24 a page, by cursor (`location[]=romania`); the cards the page embeds if the API does not answer. No remote filter: each card's `workMode` is checked. Jobs with no employer (reposts such as micro1.ai's, with an empty `companyName`) are left out | `.job-description`; work mode from `job.remote` / `job.partialRemote` |
 | DevJob.ro | the whole public feed (`/api/jobsLight`) once, newest first; paused jobs and jobs written for another language than English or Romanian are left out. Each job's `workplace` is checked | read by the generic fallbacks (the page renders in the browser) |
 | eJobs | its remote list (`/locuri-de-munca/remote/<title>`), live: scrolled until no card is added, then **Next** pressed | `.jobs-show-main-description__content`; work mode from *Mod de lucru* |
 | Hipo | its **Remote**-filtered result pages (`/cautajobfiltre/…/Remote/<title>`), 20 a page, following `rel="next"` | `#anunt-content` |

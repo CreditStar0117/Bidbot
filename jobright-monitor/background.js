@@ -1475,6 +1475,17 @@ async function drainChecks() {
         continue;
       }
 
+      // No company on the card. The collector requires one for both the
+      // duplicate check and the save, so with saving on, a resume for this
+      // job would be written and then refused. It is dropped here, before
+      // anything is spent on it.
+      if (saveEnabled && !companyKey(job.company)) {
+        await note(job, "failed", "no company on the posting, so it cannot be saved");
+        console.log(`[jobright] no company: ${job.title} — ${job.href}`);
+        queueStatus();
+        continue;
+      }
+
       // This company is already spoken for in this run. Asked first, because
       // it holds with saving off and with the collector down.
       const claim = await claimOf(job);

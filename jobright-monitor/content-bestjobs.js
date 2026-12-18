@@ -20,6 +20,12 @@
 // page's __NEXT_DATA__ carries the same text as job.description, and its work
 // mode as job.remote and job.partialRemote (hybrid).
 //
+// Jobs with no employer are left out. They are reposts that link away to
+// someone else's site (micro1.ai's AI-training gigs, in December 2026): the
+// API gives an empty companyName and no employerId, and the posting names no
+// company either. With no company, the duplicate rule has nothing to hold the
+// job against and the collector refuses to save it.
+//
 // Wrapped in a function so injecting it again cannot redeclare anything.
 
 (() => {
@@ -74,12 +80,15 @@
     return script ? JSON.parse(script.textContent)?.props?.pageProps?.job || null : null;
   }
 
-  // One API item (or embedded one) as a card.
+  // One API item (or embedded one) as a card; an expired job or one with no
+  // employer (see above) is none.
   function fromItem(item) {
     if (!item?.slug || item.expired === true) return null;
+    const company = String(item.companyName || "").trim();
+    if (!company) return null;
     return {
       title: item.title,
-      company: item.companyName,
+      company,
       href: `${location.origin}/en/job/${encodeURIComponent(item.slug)}`,
       location: (item.locations || []).map((l) => l?.name).filter(Boolean).join(", "),
       workplace: item.workMode || null
@@ -99,14 +108,17 @@
   // The cards drawn on the page: each is a box with a full-size link over it,
   // labelled with the title. The company is the truncated bold line beside
   // the logo; the logo's own bold letter (shown when there is no image) is
-  // not it.
+  // not it. A card with no company line is a job with no employer, left out
+  // as above.
   function readCards(root) {
     const cards = [];
     for (const link of root.querySelectorAll('a[href*="/job/"][aria-label]')) {
       const box = link.parentElement;
+      const company = BidbotEuKit.textOf(box?.querySelector("span.truncate.font-semibold"));
+      if (!company) continue;
       cards.push({
         title: link.getAttribute("aria-label"),
-        company: BidbotEuKit.textOf(box?.querySelector("span.truncate.font-semibold")),
+        company,
         href: BidbotEuKit.absolute(link.getAttribute("href")),
         // The card's work-mode line ("Remote").
         workplace: BidbotWorkplace.labelsIn(box)

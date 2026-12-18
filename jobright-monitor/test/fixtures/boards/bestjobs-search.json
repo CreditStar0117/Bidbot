@@ -1,0 +1,75 @@
+{
+  "items": [
+    {
+      "title": "Software Engineer Frontend - React",
+      "companyName": "Uvation",
+      "employerId": 41655570,
+      "slug": "software-engineer-frontend-react",
+      "locations": [
+        {
+          "name": "Remote"
+        }
+      ],
+      "workMode": "remote",
+      "hasOwnApplyUrl": false,
+      "ownApplyUrl": ""
+    },
+    {
+      "title": "Full-Stack Software Engineer – Remote",
+      "companyName": "",
+      "employerId": null,
+      "slug": "full-stack-software-engineer-remote",
+      "locations": [
+        {
+          "name": "Remote"
+        }
+      ],
+      "workMode": "remote",
+      "hasOwnApplyUrl": true,
+      "ownApplyUrl": "https://jobs.micro1.ai/post/4010d2c5-4a3d-41fe-9e33-28bc218626e5"
+    },
+    {
+      "title": ".NET Software Engineer",
+      "companyName": "Wizeline",
+      "employerId": 41683878,
+      "slug": "net-software-engineer-16",
+      "locations": [
+        {
+          "name": "Remote"
+        }
+      ],
+      "workMode": "remote",
+      "hasOwnApplyUrl": false,
+      "ownApplyUrl": ""
+    },
+    {
+      "title": "Senior Software Engineer",
+      "companyName": "",
+      "employerId": null,
+      "slug": "senior-software-engineer-351",
+      "locations": [
+        {
+          "name": "Remote"
+        }
+      ],
+      "workMode": "remote",
+      "hasOwnApplyUrl": true,
+      "ownApplyUrl": "https://jobs.micro1.ai/post/9b3377c5-01da-40d7-9304-39cc8cd20932"
+    },
+    {
+      "title": "IT Software Engineer (Mainframe) Romania",
+      "companyName": "Nelnet",
+      "employerId": 41696808,
+      "slug": "it-software-engineer-mainframe-romania",
+      "locations": [
+        {
+          "name": "Remote"
+        }
+      ],
+      "workMode": "remote",
+      "hasOwnApplyUrl": false,
+      "ownApplyUrl": ""
+    }
+  ],
+  "nextCursor": null
+}
