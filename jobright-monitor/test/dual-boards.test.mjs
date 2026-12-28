@@ -70,10 +70,25 @@ await test("Working Nomads takes either market too", async () => {
   }
 });
 
+await test("Remotery takes either market, told the profile's country", async () => {
+  for (const [region, onlyCountry] of [["US", ""], ["EU", "Romania"]]) {
+    await worker.call({ type: "SET_PROFILE", patch: { region, onlyCountry } });
+    const r = await startOn("remotery", "data engineer");
+    assert.equal(r.ok, true, `${region}: ${r.error}`);
+    const stream = await streamOn("remotery.co");
+    assert.equal(stream.url, "https://www.remotery.co/remote-jobs");
+    assert.equal(stream.region, region);
+    assert.equal(stream.country, onlyCountry);
+    await worker.call({ type: "STOP" });
+  }
+});
+
 await test("the panel is told both boards serve both markets", async () => {
   const { sources } = await worker.call({ type: "GET_AUTOMATION" });
   assert.deepEqual(sources.codemind.region, ["US", "EU"]);
   assert.deepEqual(sources.workingnomads.region, ["US", "EU"]);
+  assert.deepEqual(sources.remotery.region, ["US", "EU"]);
+  assert.equal(sources.remotery.searchable, true);
   assert.equal(sources.codemind.name, "CodeMind Jobs");
   assert.equal(sources.codemind.searchable, true);
   assert.equal(sources.ejobs.region, "EU");

@@ -27,7 +27,8 @@ async function serve(page, routes) {
       window.__fetchedFull.push(full.pathname + full.search);
       const path = full.pathname;
       window.__fetched.push(path);
-      const file = routes[path];
+      // A route may name the query too, for a board whose pages share a path.
+      const file = routes[path + full.search] || routes[path];
       if (!file) return new Response("", { status: 404 });
       const res = await window.__realFetch(file);
       return new Response(await res.text(), { status: 200, headers: { "content-type": "text/html" } });
@@ -470,6 +471,108 @@ await test("CodeMind Jobs: a two-line posting gets the board's summary before it
   assert.ok(detail.descriptionText.includes("We are looking for experienced developers"));
   assert.ok(!detail.descriptionText.includes("Itransition provides"), "the company card is not the posting");
   assert.ok(!detail.descriptionText.includes("Ruby on Rails"), "the similar jobs are not the posting");
+});
+
+// ---- Remotery -----------------------------------------------------------------
+//
+// No search: a title is turned into the site's own roles, and each role's lists
+// are read for the profile's place, the whole world and its region.
+const RM = (name) => `/test/fixtures/boards/remotery-${name}.html`;
+const RM_SCRIPTS = ["workplace.js", "pagecheck.js", "applylink.js", "content-eu-kit.js", "content-remotery.js"];
+
+async function remotery(options, routes) {
+  const page = await browser.newPage(RM("everything"));
+  const jobs = await harvest(page, {
+    scripts: RM_SCRIPTS,
+    options: { autoScroll: true, ...options },
+    routes: { "/categories": RM("categories"), ...routes }
+  });
+  return { jobs, asked: (await page.eval("window.__fetchedFull")).slice(1) };
+}
+
+await test("Remotery: Romania's list, then the world's, then only the Europe-wide jobs of Europe's", async () => {
+  const { jobs, asked } = await remotery(
+    { searchTitle: "Data Engineer", country: "Romania", region: "EU" },
+    {
+      "/remote-data-engineer-jobs/romania-remote": RM("data-engineer-romania"),
+      "/remote-data-engineer-jobs?location=anywhere": RM("data-engineer-anywhere"),
+      "/remote-data-engineer-jobs/europe-remote": RM("data-engineer-europe")
+    }
+  );
+  // Europe's page 2 is here the first again, "Next" link and all, as the site
+  // answers for a page past the last: the walk ends rather than going round.
+  assert.deepEqual(asked, [
+    "/remote-data-engineer-jobs/romania-remote",
+    "/remote-data-engineer-jobs?location=anywhere",
+    "/remote-data-engineer-jobs/europe-remote",
+    "/remote-data-engineer-jobs/europe-remote?page=2"
+  ]);
+  const [first] = jobs;
+  assert.equal(first.title, "Senior Data Engineer");
+  assert.equal(first.company, "Hyand Group");
+  assert.equal(first.location, "Romania");
+  assert.equal(first.source, "remotery");
+  assert.equal(first.region, "EU");
+  assert.match(first.href, /\/job\/remote-senior-data-engineer-at-hyand-group-in-romania-full-time-[0-9a-f]+$/);
+  assert.ok(jobs.every((j) => /data engineer/i.test(j.title) && j.company));
+  assert.equal(new Set(jobs.map((j) => j.href)).size, jobs.length, "a job on two lists is streamed once");
+  assert.deepEqual([...new Set(jobs.map((j) => j.location))], ["Romania", "Anywhere in the World", "Europe"]);
+});
+
+await test("Remotery: a US profile reads the United States first", async () => {
+  const { jobs, asked } = await remotery(
+    { searchTitle: "Data Engineer", country: "", region: "US", autoScroll: false },
+    { "/remote-data-engineer-jobs/united-states-remote": RM("data-engineer-us") }
+  );
+  assert.deepEqual(asked, ["/remote-data-engineer-jobs/united-states-remote"]);
+  assert.ok(jobs.length > 0);
+  assert.ok(jobs.every((j) => j.location === "United States" && j.region === "US"));
+});
+
+await test("Remotery: a US state is written with its country", async () => {
+  const { jobs } = await remotery(
+    { searchTitle: "Webchat Customer Service", country: "", region: "US", autoScroll: false },
+    // No role is like it, so the list of every job is read.
+    { "/remote-jobs/united-states-remote": RM("everything") }
+  );
+  assert.deepEqual(jobs.map((j) => [j.company, j.location]), [["TEKsystems", "Michigan, United States"]]);
+});
+
+await test("Remotery: a title is read in the roles the site files it under", async () => {
+  const software = ["software-engineer", "backend-engineer", "full-stack-engineer", "frontend-engineer-web-developer"];
+  for (const [searchTitle, roles] of [
+    ["Senior Data Engineer", ["data-engineer"]],
+    ["AWS Data Engineer", ["data-engineer"]],
+    ["Fullstack Developer", ["full-stack-engineer"]],
+    ["Software Engineer", software],
+    ["Java Engineer", software],
+    [".NET Developer", software],
+    ["DevOps Engineer", ["devops-and-site-reliability-engineer-sre"]],
+    ["ML Engineer", ["machine-learning-engineer"]],
+    ["Mobile Developer", ["android-engineer", "ios-engineer", "software-engineer"]],
+    ["Zookeeper", null]
+  ]) {
+    // Nothing is served, so every list is asked for once, the country's first.
+    const { asked } = await remotery({ searchTitle, country: "Romania", region: "EU" }, {});
+    const home = asked.filter((p) => p.endsWith("/romania-remote"));
+    assert.deepEqual(home, roles ? roles.map((r) => `/remote-${r}-jobs/romania-remote`) : ["/remote-jobs/romania-remote"], searchTitle);
+  }
+});
+
+await test("Remotery: a posting's own text and its own Apply link, never a similar job's", async () => {
+  const page = await browser.newPage(RM("posting"));
+  await page.inject(...RM_SCRIPTS);
+  const detail = await page.deliver({ type: "SCRAPE_DETAIL" });
+  assert.equal(detail.descriptionVia, "primary");
+  assert.ok(detail.descriptionText.startsWith("This is a fully remote position"), detail.descriptionText.slice(0, 80));
+  assert.deepEqual(detail.workplace, ["TELECOMMUTE"]);
+
+  const apply = await page.eval("BidbotApplyLink.find()");
+  assert.equal(apply.kind, "link");
+  assert.match(apply.url, /^https:\/\/boards\.greenhouse\.io\/lucanetgroup\//);
+  // A closed posting has no button; the similar jobs below still have theirs.
+  const closed = await page.eval(`document.querySelector('main a[data-slot="button"]').remove(); BidbotApplyLink.find()`);
+  assert.equal(closed.kind, "none");
 });
 
 await browser.close();
