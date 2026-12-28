@@ -250,6 +250,11 @@ function codemindSearchUrl(title, country) {
   return `https://jobs.codemind.site/?${params}`;
 }
 
+// Remotery has no search: its jobs are filed by role and place, and which roles
+// a title means is the adapter's to work out (content-remotery.js). The page
+// opened is only its list of everything.
+const REMOTERY_HOME = "https://www.remotery.co/remote-jobs";
+
 function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "dice") return diceSearchUrl(searchTitle);
   if (sourceKey === "glassdoor") return glassdoorSearchUrl(searchTitle, country);
@@ -265,6 +270,7 @@ function sourceUrl(sourceKey, searchTitle, country) {
   if (sourceKey === "euremotejobs") return euremotejobsSearchUrl(searchTitle, country);
   if (sourceKey === "workingnomads") return workingnomadsSearchUrl(searchTitle);
   if (sourceKey === "codemind") return codemindSearchUrl(searchTitle, country);
+  if (sourceKey === "remotery") return REMOTERY_HOME;
   return null;
 }
 
@@ -274,7 +280,7 @@ function sourceUrl(sourceKey, searchTitle, country) {
 const REGION_NAMES = { US: "US", EU: "European" };
 
 // Which markets a board serves. Almost every one serves a single market and
-// says so as a string; Glassdoor, Working Nomads and CodeMind Jobs serve both
+// says so as a string; Glassdoor, Working Nomads, CodeMind Jobs and Remotery serve both
 // and say so as a list.
 const regionsOf = (source) => [].concat(source?.region || []);
 const servesRegion = (source, region) => regionsOf(source).includes(region);
@@ -296,7 +302,7 @@ const SOURCES = {
     name: "Glassdoor",
     // A board both regions use: it lists jobs in every country, and which
     // ones a run sees is the search URL's business, not the board's. So are
-    // Working Nomads and CodeMind Jobs; every other board is one market's.
+    // Working Nomads, CodeMind Jobs and Remotery; every other board is one market's.
     region: ["US", "EU"],
     url: glassdoorSearchUrl(),
     patterns: ["https://www.glassdoor.com/Job/*"],
@@ -415,6 +421,17 @@ const SOURCES = {
     // visit queue opens.
     patterns: ["https://jobs.codemind.site/", "https://jobs.codemind.site/?*"],
     script: [EU_KIT, "content-codemind.js"]
+  },
+  remotery: {
+    name: "Remotery",
+    // Remote jobs worldwide, most of them in the USA: both markets, the
+    // adapter reading the lists of the places the profile can hold.
+    region: ["US", "EU"],
+    url: REMOTERY_HOME,
+    // Its lists, /remote-jobs and /remote-<role>-jobs. Postings are
+    // /job/<slug>, which the visit queue opens.
+    patterns: ["https://www.remotery.co/remote-*"],
+    script: [EU_KIT, "content-remotery.js"]
   }
 };
 
